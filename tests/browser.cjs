@@ -589,7 +589,7 @@ async function check() {
     );
     // Lazy-load check: tidak ada mask.png maupun overlay.png yang diunduh di beranda awal
     assert.equal(
-      requestedUrls.some((u) => /(?:overlay|mask).*\.png/i.test(u)),
+      requestedUrls.some((u) => /(?:overlay|mask).*\.(?:png|webp)/i.test(u)),
       false,
       "overlay/mask tidak boleh dimuat sebelum Mulai",
     );

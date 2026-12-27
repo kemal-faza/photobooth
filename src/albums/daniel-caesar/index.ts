@@ -1,7 +1,7 @@
 import type { Album } from "../../geometry";
 import mask from "./mask.png";
-import overlay from "./overlay.png";
-import preview from "./preview.png";
+import overlay from "./overlay.webp";
+import preview from "./preview.webp";
 import thumb from "./thumb.webp";
 export default {
   name: "Daniel Caesar",
