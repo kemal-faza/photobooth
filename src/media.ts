@@ -1,6 +1,6 @@
 import { Zip, ZipPassThrough } from "fflate";
 import { checkSize } from "./limits.ts";
-import { inspect, decodeFallback, workingCopy } from "./gallery.ts";
+import { inspect, imageSize, decodeFallback, workingCopy } from "./gallery.ts";
 export type Pose = {
   image: HTMLImageElement;
   photo?: Blob;
@@ -35,7 +35,7 @@ export function canvas(w: number, h: number) {
 export function blob(
   c: HTMLCanvasElement,
   type = "image/png",
-  timeoutMs = 8000,
+  timeoutMs = 15000,
 ) {
   return new Promise<Blob>((resolve, reject) => {
     const timer = setTimeout(
@@ -58,12 +58,58 @@ export function blob(
     }
   });
 }
+export async function encodeFallback(
+  c: HTMLCanvasElement,
+  types: string[],
+  timeoutMs = 15000,
+) {
+  let last: unknown;
+  for (const type of types) {
+    try {
+      return await blob(c, type, timeoutMs);
+    } catch (error) {
+      last = error;
+    }
+  }
+  throw last ?? Error("Encode gambar gagal");
+}
+// Ask the decoder to downscale oriented gallery photos instead of allocating a full bitmap.
+export async function shrink(source: Blob, width: number, height: number) {
+  if (typeof createImageBitmap !== "function") return;
+  const factor = 3200 / Math.max(width, height);
+  const options: ImageBitmapOptions = {
+    resizeQuality: "high",
+    imageOrientation: "from-image",
+  };
+  // One resize side preserves aspect even if the decoder handles orientation differently.
+  if (width >= height)
+    options.resizeWidth = Math.max(1, Math.round(width * factor));
+  else options.resizeHeight = Math.max(1, Math.round(height * factor));
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(source, options);
+  } catch {
+    return;
+  }
+  try {
+    const longest = Math.max(bitmap.width, bitmap.height);
+    const fit = longest > 3200 ? 3200 / longest : 1;
+    const w = Math.max(1, Math.round(bitmap.width * fit));
+    const h = Math.max(1, Math.round(bitmap.height * fit));
+    const copy = canvas(w, h);
+    copy.getContext("2d")!.drawImage(bitmap, 0, 0, w, h);
+    return copy;
+  } finally {
+    bitmap.close();
+  }
+}
 export async function photo(
   file: Blob,
   gallery = file instanceof File,
 ): Promise<Pose> {
   const image = new Image();
   const original = gallery ? await inspect(file as File) : file;
+  const measured = gallery ? await imageSize(original) : undefined;
   async function load(data: Blob) {
     if (image.src) URL.revokeObjectURL(image.src);
     image.src = URL.createObjectURL(data);
@@ -71,19 +117,26 @@ export async function photo(
   }
   try {
     let copy: HTMLCanvasElement | undefined;
-    try {
-      await load(original);
-    } catch {
-      copy = await decodeFallback(original);
+    if (measured) {
+      checkSize(measured.width, measured.height);
+      if (Math.max(measured.width, measured.height) > 3200)
+        copy = await shrink(original, measured.width, measured.height);
     }
-    if (!copy && gallery) {
-      const { naturalWidth: w, naturalHeight: h } = image;
-      checkSize(w, h);
-      if (Math.max(w, h) > 3200) copy = workingCopy(image, w, h);
+    if (!copy) {
+      try {
+        await load(original);
+      } catch {
+        copy = await decodeFallback(original);
+      }
+      if (!copy && gallery) {
+        const { naturalWidth: w, naturalHeight: h } = image;
+        checkSize(w, h);
+        if (Math.max(w, h) > 3200) copy = workingCopy(image, w, h);
+      }
     }
     if (copy) {
       try {
-        await load(await blob(copy));
+        await load(await blob(copy, "image/jpeg", 15000));
       } finally {
         releaseCanvas(copy);
       }
@@ -161,7 +214,7 @@ export function record(stream: MediaStream, types = formats(), factor = 1) {
         }
         return withTimeout(result, 3500);
       };
-      return { finish, mimeType };
+      return { finish, mimeType, mirrored: true };
     } catch {
       continue;
     }
@@ -184,7 +237,12 @@ export function cameraRecorder(
   types: string[],
 ) {
   if (!mirror) return record(stream, types);
-  if (!types.length || !HTMLCanvasElement.prototype.captureStream) return;
+  if (!types.length) return;
+  if (!HTMLCanvasElement.prototype.captureStream) {
+    // ponytail: no canvas.captureStream; keep the clip by recording unmirrored stream.
+    const recorder = record(stream, types);
+    return recorder ? { ...recorder, mirrored: false } : undefined;
+  }
   const source = cameraFrame(camera, true);
   let mirrored: MediaStream;
   try {
@@ -212,6 +270,7 @@ export function cameraRecorder(
   animation = requestAnimationFrame(tick);
   return {
     mimeType: recorder.mimeType,
+    mirrored: true,
     async finish() {
       cancelAnimationFrame(animation);
       try {
@@ -224,7 +283,9 @@ export function cameraRecorder(
   };
 }
 
-export async function attach(p: Pose, clip: Blob) {
+export async function attach(p: Pose, clip: Blob, timeoutMs = 3000) {
+  // Keep the recorded clip in the ZIP even if its hidden preview fails to load.
+  p.clip = clip;
   const video = document.createElement("video");
   video.className = "clip";
   video.setAttribute("muted", "");
@@ -243,9 +304,8 @@ export async function attach(p: Pose, clip: Blob) {
   document.body.append(video);
   video.src = URL.createObjectURL(clip);
   video.load();
-  if (video.readyState >= 2 || (await withTimeout(ready, 3000))) {
+  if (video.readyState >= 2 || (await withTimeout(ready, timeoutMs))) {
     video.onloadeddata = video.oncanplay = video.onerror = null;
-    p.clip = clip;
     p.video = video;
   } else detach(video);
 }

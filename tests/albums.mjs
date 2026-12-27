@@ -1,11 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readdir, readFile, stat } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { maskPath, stripSlots } from "../src/geometry.ts";
 
 const ALBUMS_DIR = new URL("../src/albums/", import.meta.url);
+function imageMagick() {
+  for (const command of ["magick", "convert"])
+    try {
+      execFileSync(command, ["-version"], { stdio: "ignore" });
+      return command;
+    } catch {}
+}
+const magick = imageMagick();
 
 function paeth(a, b, c) {
   const p = a + b - c;
@@ -129,6 +138,30 @@ function parseSlotsList(src, field) {
   }));
 }
 
+function webpSize(buf) {
+  assert.equal(buf.toString("ascii", 0, 4), "RIFF", "Header RIFF tidak valid");
+  assert.equal(buf.toString("ascii", 8, 12), "WEBP", "Header WEBP tidak valid");
+  const kind = buf.toString("ascii", 12, 16);
+  if (kind === "VP8X")
+    return {
+      width: 1 + buf.readUIntLE(24, 3),
+      height: 1 + buf.readUIntLE(27, 3),
+    };
+  if (kind === "VP8 ")
+    return {
+      width: buf.readUInt16LE(26) & 0x3fff,
+      height: buf.readUInt16LE(28) & 0x3fff,
+    };
+  if (kind === "VP8L") {
+    const bits = buf.readUInt32LE(21);
+    return {
+      width: (bits & 0x3fff) + 1,
+      height: ((bits >> 14) & 0x3fff) + 1,
+    };
+  }
+  throw Error(`Format WebP belum didukung: ${kind}`);
+}
+
 async function parseAlbumConfig(dir) {
   const src = await readFile(join(dir, "index.ts"), "utf8");
   const name = src.match(/name:\s*"([^"]+)"/)?.[1];
@@ -197,19 +230,27 @@ test("katalog album berisi Alkateri, Daniel Caesar, Dongker, dan FSTVLST dengan 
       }
     }
 
-    const [maskPng, overlayPng, previewPng] = await Promise.all([
+    const [maskPng, overlayUrl, previewUrl] = await Promise.all([
       readFile(join(dir, "mask.png")).then(decodePng),
-      readFile(join(dir, "overlay.png")).then(decodePng),
-      readFile(join(dir, "preview.png")).then(decodePng),
+      readFile(join(dir, "overlay.webp")),
+      readFile(join(dir, "preview.webp")),
     ]);
-    for (const [label, png] of [
+    for (const [label, size] of [
       ["mask.png", maskPng],
-      ["overlay.png", overlayPng],
-      ["preview.png", previewPng],
+      ["overlay.webp", webpSize(overlayUrl)],
+      ["preview.webp", webpSize(previewUrl)],
     ]) {
-      assert.equal(png.width, cfg.width, `${slug}/${label} width`);
-      assert.equal(png.height, cfg.height, `${slug}/${label} height`);
+      assert.equal(size.width, cfg.width, `${slug}/${label} width`);
+      assert.equal(size.height, cfg.height, `${slug}/${label} height`);
     }
+    assert.ok(
+      overlayUrl.length < 1_300_000,
+      `${slug}: overlay.webp harus lebih ringan dari PNG lama`,
+    );
+    assert.ok(
+      previewUrl.length < 500_000,
+      `${slug}: preview.webp ringan untuk beranda`,
+    );
 
     // Semua piksel putih mask berada di dalam daftar slots strip masing-masing
     const insideMask = (x, y) => maskPng.rgba[(y * cfg.width + x) * 4] > 127;
@@ -261,7 +302,7 @@ test("katalog album berisi Alkateri, Daniel Caesar, Dongker, dan FSTVLST dengan 
       }
     }
 
-    // Setiap slot menghasilkan maskPath valid & lubang overlay transparan di pusat slot
+    // Setiap slot menghasilkan maskPath valid dan pusat slot putih di mask
     for (const s of allSlots) {
       const d = maskPath(s, insideMask);
       assert.ok(d.length > 0, `${slug}: maskPath kosong`);
@@ -272,18 +313,39 @@ test("katalog album berisi Alkateri, Daniel Caesar, Dongker, dan FSTVLST dengan 
         true,
         `${slug}: pusat slot tidak putih di mask`,
       );
-      assert.equal(
-        overlayPng.rgba[(cy * cfg.width + cx) * 4 + 3],
-        0,
-        `${slug}: pusat slot tidak transparan di overlay.png`,
-      );
     }
-    // Tepi luar kanvas harus opaque di overlay.png
-    assert.equal(
-      overlayPng.rgba[3],
-      255,
-      `${slug}: sudut (0,0) overlay harus opaque`,
-    );
+    // Overlay WebP: lubang slot transparan dan tepi luar opaque.
+    if (overlayUrl.toString("ascii", 12, 16) === "VP8L")
+      assert.equal(
+        (overlayUrl[24] & 0x10) !== 0,
+        true,
+        `${slug}: overlay WebP harus menyimpan kanal alpha`,
+      );
+    if (magick) {
+      const alpha = execFileSync(
+        magick,
+        [
+          join(dir, "overlay.webp"),
+          "-alpha",
+          "extract",
+          "-depth",
+          "8",
+          "gray:-",
+        ],
+        { maxBuffer: cfg.width * cfg.height * 2 },
+      );
+      assert.equal(alpha.length, cfg.width * cfg.height, `${slug}: alpha`);
+      assert.equal(alpha[0], 255, `${slug}: sudut (0,0) overlay harus opaque`);
+      for (const s of allSlots) {
+        const cx = Math.floor(s.x + s.w / 2);
+        const cy = Math.floor(s.y + s.h / 2);
+        assert.equal(
+          alpha[cy * cfg.width + cx],
+          0,
+          `${slug}: pusat slot harus transparan di overlay.webp`,
+        );
+      }
+    }
     const thumbStat = await stat(join(dir, "thumb.webp"));
     assert.ok(
       thumbStat.size > 0 && thumbStat.size < 100_000,

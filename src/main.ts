@@ -23,6 +23,7 @@ import {
   wait,
   formats,
   blob,
+  encodeFallback,
   record,
   canvas,
   originals,
@@ -55,17 +56,33 @@ const icons = {
   save: Download01Icon,
 };
 function icon(key: keyof typeof icons) {
-  return (
-    '<svg aria-hidden="true" viewBox="0 0 24 24">' +
-    icons[key]
-      .map(([tag, attrs]) => `<${tag} d="${attrs.d}"/>`)
-      .join("") +
-    "</svg>"
-  );
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  for (const [tag, attrs] of icons[key]) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    node.setAttribute("d", String(attrs.d));
+    svg.append(node);
+  }
+  return svg;
 }
-function button(label: string, action: () => void, style = "", title?: string) {
+function content(...parts: (string | Node)[]) {
+  const fragment = document.createDocumentFragment();
+  for (const part of parts)
+    fragment.append(
+      typeof part === "string" ? document.createTextNode(part) : part,
+    );
+  return fragment;
+}
+function button(
+  label: string | Node,
+  action: () => void,
+  style = "",
+  title?: string,
+) {
   const b = document.createElement("button");
-  b.innerHTML = label;
+  if (typeof label === "string") b.textContent = label;
+  else b.append(label);
   b.className = style;
   b.onclick = action;
   if (title) {
@@ -79,6 +96,12 @@ function el(tag: string, cls = "", text = "") {
   node.textContent = text;
   return node;
 }
+function focusHeading(node: HTMLElement) {
+  node.tabIndex = -1;
+  node.focus({ preventScroll: true });
+}
+const motionAllowed = () =>
+  !matchMedia("(prefers-reduced-motion: reduce)").matches;
 let timeout = 0;
 function tell(text: string) {
   notice.textContent = text;
@@ -109,9 +132,9 @@ function page(name: string) {
 function home() {
   page("home");
   const title = el("h1", "", "Photobooth");
-  title.prepend(
-    Object.assign(el("span", "mark"), { innerHTML: icon("camera") }),
-  );
+  const mark = el("span", "mark");
+  mark.append(icon("camera"));
+  title.prepend(mark);
   const art = new Image();
   art.className = "preview";
   art.alt = "Preview dua strip";
@@ -165,7 +188,7 @@ function home() {
   }
   choose(album);
   const start = button(
-    "Mulai " + icon("arrow"),
+    content("Mulai ", icon("arrow")),
     async () => {
       start.disabled = true;
       cards.forEach((c) => (c.disabled = true));
@@ -181,6 +204,7 @@ function home() {
     "primary",
   );
   root.append(copy, start);
+  focusHeading(title);
 }
 function clear() {
   poses.forEach(release);
@@ -203,10 +227,8 @@ function prepare(replace?: number) {
   let retry = replace;
   const nextTimers: number[] = [];
   const rejected = new Set<string>();
-  const candidates = () =>
-    mirror && !HTMLCanvasElement.prototype.captureStream
-      ? []
-      : formats().filter((type) => !rejected.has(type));
+  let unmirroredNotified = false;
+  const candidates = () => formats().filter((type) => !rejected.has(type));
   const cam = document.createElement("video");
   cam.muted = true;
   cam.playsInline = true;
@@ -214,6 +236,8 @@ function prepare(replace?: number) {
   const stage = el("div", "stage"),
     message = el("div", "message", "Membuka kamera…"),
     counter = el("div", "counter");
+  message.setAttribute("role", "status");
+  message.setAttribute("aria-live", "polite");
   counter.setAttribute("aria-live", "polite");
   const controls = el("section"),
     thumbs = el("div", "thumbs"),
@@ -257,6 +281,12 @@ function prepare(replace?: number) {
   stage.append(cam, message, counter, lamp, flip);
   controls.append(heading, thumbs, help, actions, back);
   root.append(stage, controls);
+  function clearGuide() {
+    const guide = stage.querySelector<HTMLCanvasElement>("canvas");
+    if (!guide) return;
+    releaseCanvas(guide);
+    guide.remove();
+  }
   function cancelNext() {
     nextTimers.forEach((id) => window.clearTimeout(id));
     nextTimers.length = 0;
@@ -279,6 +309,7 @@ function prepare(replace?: number) {
     flash.dispose();
     cancelNext();
     stop();
+    clearGuide();
   };
   function refresh() {
     back.textContent = retry === undefined ? "Kembali" : "Batal";
@@ -308,9 +339,12 @@ function prepare(replace?: number) {
       : replace !== undefined
         ? "Ketuk Pose " + (replace + 1) + " untuk ganti dari galeri"
         : "Ketuk kotak untuk pilih dari galeri";
-    shutter.innerHTML = stream
-      ? icon("camera") + " Siap"
-      : icon("flip") + " Coba kamera";
+    shutter.replaceChildren(
+      content(
+        stream ? icon("camera") : icon("flip"),
+        stream ? " Siap" : " Coba kamera",
+      ),
+    );
     shutter.onclick = () => (stream ? run() : openCamera());
     actions.replaceChildren(shutter);
     shutter.disabled = busy;
@@ -321,7 +355,7 @@ function prepare(replace?: number) {
   async function openCamera() {
     const id = ++request;
     stop();
-    stage.querySelector("canvas")?.remove();
+    clearGuide();
     refresh();
     message.textContent = "Membuka kamera…";
     try {
@@ -347,7 +381,7 @@ function prepare(replace?: number) {
       if (closed || id !== request) return;
       function guide() {
         if (!cam.videoWidth) return;
-        stage.querySelector("canvas")?.remove();
+        clearGuide();
         const ratio = cam.videoWidth / cam.videoHeight;
         stage.append(layout.guide(ratio));
       }
@@ -358,7 +392,7 @@ function prepare(replace?: number) {
         if (stream === next) {
           cancelNext();
           stop();
-          stage.querySelector("canvas")?.remove();
+          clearGuide();
           message.textContent = "Kamera terputus";
           if (!busy) refresh();
         }
@@ -421,8 +455,7 @@ function prepare(replace?: number) {
         }
       }
       busy = false;
-      if (poses.every(Boolean) && !closed)
-        result("editor", replace ?? 0);
+      if (poses.every(Boolean) && !closed) result("editor", replace ?? 0);
       else refresh();
     };
     input.click();
@@ -445,7 +478,7 @@ function prepare(replace?: number) {
       }
       const c = cameraFrame(cam, mirror).canvas;
       counter.textContent = "";
-      if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+      if (motionAllowed())
         stage.animate([{ opacity: 0.25 }, { opacity: 1 }], { duration: 250 });
       const image = blob(c, "image/jpeg")
         .then(photo)
@@ -461,8 +494,13 @@ function prepare(replace?: number) {
       if (!p) throw Error();
       const data = await clip;
       if (data) await attach(p, data);
-      if (!p.video && attempt) rejected.add(attempt.mimeType);
-      if (!p.video) tell("Pose tersimpan tanpa klip video");
+      if (!data && attempt) rejected.add(attempt.mimeType);
+      if (!data) tell("Pose tersimpan tanpa klip video");
+      else if (!p.video) tell("Klip tersimpan tanpa pratinjau video");
+      else if (attempt?.mirrored === false && !unmirroredNotified) {
+        unmirroredNotified = true;
+        tell("Klip kamera depan direkam tanpa cermin di browser ini.");
+      }
       return p;
     } finally {
       flash.off();
@@ -524,6 +562,7 @@ function prepare(replace?: number) {
     }
   }
   openCamera();
+  focusHeading(heading);
 }
 function result(mode: "editor" | "final", activePose = 0) {
   page(mode);
@@ -534,17 +573,24 @@ function result(mode: "editor" | "final", activePose = 0) {
   screen.setAttribute("aria-label", "Dua strip " + album.name);
   host.append(screen);
   const panel = el("section");
+  const heading = el(
+    "h1",
+    "sr-only",
+    mode === "editor" ? "Atur strip" : "Strip siap",
+  );
   const space = el("div", "space");
   space.append(host);
+  panel.append(heading);
   root.append(space, panel);
   const redraw = () => layout.draw(screen, all, order, false);
   redraw();
   if (mode === "editor") {
+    cleanup = () => releaseCanvas(screen);
     let selected = Math.min(Math.max(activePose, 0), all.length - 1);
     const thumbButtons: HTMLButtonElement[] = [];
     const retake = button("", () => prepare(selected), "retake");
     const done = button(
-      "Selesai " + icon("arrow"),
+      content("Selesai ", icon("arrow")),
       () => result("final"),
       "primary",
     );
@@ -558,7 +604,9 @@ function result(mode: "editor" | "final", activePose = 0) {
       host.querySelectorAll<HTMLButtonElement>(".slot").forEach((slot) => {
         slot.classList.toggle("active", Number(slot.dataset.pose) === selected);
       });
-      retake.innerHTML = icon("reset") + " Take ulang Pose " + (selected + 1);
+      retake.replaceChildren(
+        content(icon("reset"), " Take ulang Pose " + (selected + 1)),
+      );
     }
     layout.controls(host, all, order, redraw, select);
     const retry = el("div", "thumbs");
@@ -583,6 +631,7 @@ function result(mode: "editor" | "final", activePose = 0) {
       actions,
     );
     select(selected);
+    focusHeading(heading);
     return;
   }
   const videos = all.flatMap((p) => (p.video ? [p.video] : []));
@@ -590,7 +639,11 @@ function result(mode: "editor" | "final", activePose = 0) {
     epoch = 0,
     closed = false,
     zipUrl: string | undefined;
-  const zip = button(icon("save") + " Unduh", () => prepareZip(), "primary");
+  const zip = button(
+    content(icon("save"), " Unduh"),
+    () => prepareZip(),
+    "primary",
+  );
   const again = button(
     icon("reset"),
     () => {
@@ -617,6 +670,7 @@ function result(mode: "editor" | "final", activePose = 0) {
     closed = true;
     pause();
     clearZipUrl();
+    releaseCanvas(screen);
   };
   function ended() {
     return videos.some((v) => v.ended);
@@ -643,7 +697,12 @@ function result(mode: "editor" | "final", activePose = 0) {
   }
   function play() {
     pause();
-    if (!videos.length || closed) return;
+    if (closed) return;
+    if (!motionAllowed()) {
+      layout.draw(screen, all, order, false);
+      return;
+    }
+    if (!videos.length) return;
     const id = epoch;
     let due = 0;
     async function cycle() {
@@ -677,7 +736,7 @@ function result(mode: "editor" | "final", activePose = 0) {
     const c = canvas(album.width, album.height);
     try {
       layout.draw(c, all, order, false);
-      return await blob(c);
+      return await encodeFallback(c, ["image/png", "image/jpeg"]);
     } finally {
       releaseCanvas(c);
     }
@@ -706,45 +765,52 @@ function result(mode: "editor" | "final", activePose = 0) {
       }
       try {
         for (const type of mimeTypes) {
-          if (closed || performance.now() > deadline - 1500) throw Error();
-          await rewind(videos, 2500);
-          if (closed) throw Error();
-          layout.draw(c, all, order, true);
-          const recorder = record(stream, [type], factor);
-          if (!recorder) continue;
-          let count = 0;
-          const begin = performance.now();
-          let file: Blob | undefined;
+          if (closed || performance.now() > deadline - 1500) break;
           try {
+            await rewind(videos, 2500);
+            if (closed) throw Error();
             layout.draw(c, all, order, true);
-            await playVideos(videos, 2500);
-            let next = 1000 / fps;
-            let moved = false;
-            while (!ended()) {
-              await nextFrame(150);
-              if (closed) throw Error();
-              const elapsed = performance.now() - begin;
-              if (!moved && videos.some((v) => v.currentTime > 0.05))
-                moved = true;
-              if (!moved && elapsed >= 1200)
-                throw Error("Video tidak bergerak");
-              if (elapsed >= 3500 || performance.now() >= deadline) break;
-              if (elapsed < next) continue;
-              synchronize();
+            const recorder = record(stream, [type], factor);
+            if (!recorder) continue;
+            let count = 0;
+            const begin = performance.now();
+            let file: Blob | undefined;
+            try {
               layout.draw(c, all, order, true);
-              screen
-                .getContext("2d")!
-                .drawImage(c, 0, 0, screen.width, screen.height);
-              count++;
-              next = ((Math.floor((elapsed * fps) / 1000) + 1) * 1000) / fps;
+              await playVideos(videos, 2500);
+              let next = 1000 / fps;
+              let moved = false;
+              while (!ended()) {
+                await nextFrame(150);
+                if (closed) throw Error();
+                const elapsed = performance.now() - begin;
+                if (!moved && videos.some((v) => v.currentTime > 0.05))
+                  moved = true;
+                if (!moved && elapsed >= 1200)
+                  throw Error("Video tidak bergerak");
+                if (elapsed >= 3500 || performance.now() >= deadline) break;
+                if (elapsed < next) continue;
+                synchronize();
+                layout.draw(c, all, order, true);
+                if (motionAllowed())
+                  screen
+                    .getContext("2d")!
+                    .drawImage(c, 0, 0, screen.width, screen.height);
+                count++;
+                next = ((Math.floor((elapsed * fps) / 1000) + 1) * 1000) / fps;
+              }
+            } finally {
+              pause();
+              file = await recorder.finish();
             }
-          } finally {
+            if (!file || file.size <= 1024) continue;
+            if (count >= fps * 2.4 || factor === 0.5) return file;
+            break;
+          } catch {
             pause();
-            file = await recorder.finish();
+            if (closed) throw Error();
+            continue;
           }
-          if (!file || file.size <= 1024) continue;
-          if (count >= fps * 2.4 || factor === 0.5) return file;
-          break;
         }
       } finally {
         stream.getTracks().forEach((t) => t.stop());
@@ -763,7 +829,8 @@ function result(mode: "editor" | "final", activePose = 0) {
     if (closed) return;
     try {
       const files = originals(all);
-      files["strip.png"] = await still();
+      const strip = await still();
+      files["strip." + extension(strip)] = strip;
       if (videos.length && !closed) {
         try {
           const clip = await movie();
@@ -781,7 +848,7 @@ function result(mode: "editor" | "final", activePose = 0) {
       const url = URL.createObjectURL(data);
       zipUrl = url;
       zip.onclick = () => download(data, "photobooth.zip", { url });
-      zip.innerHTML = icon("save") + " Unduh";
+      zip.replaceChildren(content(icon("save"), " Unduh"));
       play();
     } catch {
       if (closed) return;
@@ -793,6 +860,7 @@ function result(mode: "editor" | "final", activePose = 0) {
       zip.disabled = false;
     }
   }
+  focusHeading(heading);
   void prepareZip();
 }
 window.addEventListener("pagehide", () => {
