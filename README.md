@@ -1,6 +1,6 @@
 # Photobooth
 
-Aplikasi statis untuk dua strip foto. Semua foto dan klip diproses di memori browser. Muat ulang halaman untuk menghapus sesi. Berkas asli dari galeri bisa memuat metadata lokasi, termasuk di ZIP.
+Aplikasi statis untuk dua strip foto. Semua foto dan klip diproses di memori browser. Muat ulang halaman untuk menghapus sesi. Foto dari galeri dipakai di editor dan strip, tetapi berkas aslinya tidak dimasukkan ke ZIP.
 
 Gunakan Node.js 24 dan jalankan `npm ci`, lalu `npm run dev`. Kamera membutuhkan localhost atau HTTPS. Jalankan `npm test` untuk logika urutan, crop, mask, perekaman dan ZIP, lalu `npm run build` untuk pemeriksaan tipe dan build statis ke dist.
 
@@ -14,7 +14,7 @@ Sediakan tiga PNG seukuran kanvas. Mask putih di atas hitam menentukan bentuk sl
 
 Untuk uji integrasi dengan Chrome dan Playwright yang sudah terpasang global, jalankan server lokal lalu gunakan `NODE_PATH=$(npm root -g) node tests/browser.cjs`. Skrip memakai kamera simulasi dengan teks dan warna asimetris untuk memeriksa orientasi foto dan klip. Pemeriksaan perangkat fisik tetap diperlukan untuk perilaku Safari dan kamera asli.
 
-Foto galeri dengan sisi lebih dari 3200 piksel memakai salinan kerja yang diperkecil di editor dan strip. File galeri asli tetap utuh. Kamera depan mencerminkan preview, foto dan klip secara horizontal. Kamera belakang dan gambar galeri mempertahankan orientasi. Bila browser tidak melaporkan arah kamera, aplikasi mengikuti arah yang dipilih.
+Foto galeri dengan sisi lebih dari 3200 piksel memakai salinan kerja yang diperkecil di editor dan strip, dan berkas asli galeri tidak dimasukkan ke ZIP. Kamera depan mencerminkan preview, foto dan klip secara horizontal. Kamera belakang dan gambar galeri mempertahankan orientasi. Bila browser tidak melaporkan arah kamera, aplikasi mengikuti arah yang dipilih.
 
 Setelah semua pose terisi, pilih **Edit strip**. Setiap slot punya posisi dan zoom sendiri. Ikon ulang di editor mengganti satu pose sumber dan mengatur ulang dua crop pose itu. **Selesai** memulai pemutaran dan menyiapkan ZIP di perangkat. Saat siap, **Unduh** langsung menyimpan seluruh hasil dalam satu ZIP.
 
@@ -22,10 +22,10 @@ Setelah semua pose terisi, pilih **Edit strip**. Setiap slot punya posisi dan zo
 - Izinkan kamera, isi satu foto dari galeri dan ambil sisanya. Periksa countdown 5 detik, jeda Ganti pose 3 detik dan tombol ulang di jeda serta editor. Pastikan kamera berhenti saat hasil terbuka.
 - Pada perangkat dengan MediaRecorder, periksa loop tanpa audio. Uji ulang tanpa MediaRecorder untuk fallback foto.
 - Geser dan cubit foto, atau gunakan roda mouse. Saat slot terfokus gunakan tombol panah dan + atau -. Periksa bahwa hanya slot yang diedit berubah dan urutan tetap sama sampai ekspor.
-- Periksa dimensi PNG, video jika tersedia, berkas asli, ZIP, dan permintaan jaringan. Konfirmasi sesi baru dan periksa bahwa semua pose kosong.
+- Periksa dimensi PNG, video jika tersedia, berkas kamera di ZIP (tanpa berkas galeri), dan permintaan jaringan. Konfirmasi sesi baru dan periksa bahwa semua pose kosong.
 
 ## Impor dan flash
 
-Browser mencoba membaca gambar terlebih dahulu. Jika perlu, worker lokal memuat [heic-to 1.6.7](https://www.npmjs.com/package/heic-to/v/1.6.7) (LGPL-3.0, [sumber](https://github.com/hoppergee/heic-to)) untuk HEIC/HEIF atau AVIF dan [UTIF 3.1.0](https://www.npmjs.com/package/utif/v/3.1.0) (MIT) untuk halaman pertama TIFF. Konversi hanya untuk salinan kerja. ZIP menyimpan byte sumber galeri dan memakai ekstensi sesuai isi bila dikenali. File dibatasi 64 MiB, 64 megapiksel dan 20.000 piksel per sisi. Codec, memori dan dukungan browser tetap memengaruhi keberhasilan impor.
+Browser mencoba membaca gambar terlebih dahulu. Jika perlu, worker lokal memuat [heic-to 1.6.7](https://www.npmjs.com/package/heic-to/v/1.6.7) (LGPL-3.0, [sumber](https://github.com/hoppergee/heic-to)) untuk HEIC/HEIF atau AVIF dan [UTIF 3.1.0](https://www.npmjs.com/package/utif/v/3.1.0) (MIT) untuk halaman pertama TIFF. Konversi hanya untuk salinan kerja di editor dan strip; berkas sumber galeri tidak dimasukkan ke ZIP. File dibatasi 64 MiB, 64 megapiksel dan 20.000 piksel per sisi. Codec, memori dan dukungan browser tetap memengaruhi keberhasilan impor.
 
 Ikon kilat mengaktifkan pencahayaan selama pengambilan dan perekaman. Kamera depan menggunakan layar putih; kamera belakang menggunakan LED lewat kemampuan torch jika tersedia. Pindah kamera mengembalikan pilihan ke mati. Verifikasi LED fisik dan terang layar di HP karena pengujian otomatis hanya mensimulasikan kemampuan kamera.

@@ -12,15 +12,13 @@ test("deteksi brand HEIF termasuk compatible brands, tanpa menganggap AVIF sebag
   assert.equal(identify(iso("mif1", "avif")), "avif");
   assert.equal(identify(iso("isom", "mp42")), undefined);
 });
-test("tipe foto dari konten, byte asli dan nama ZIP terjaga", async () => {
+test("tipe foto dari konten terjaga dan foto galeri tidak masuk ZIP", async () => {
   const bytes = Uint8Array.of(255, 216, 255, 1, 2, 3);
   for (const type of ["", "image/heic", "application/octet-stream"]) {
     const photo = await inspect(new File([bytes], "foto.HEIC", { type }));
     assert.equal(photo.type, "image/jpeg");
-    assert.deepEqual(
-      new Uint8Array(await originals([{ photo }])["pose-1.jpeg"].arrayBuffer()),
-      bytes,
-    );
+    assert.deepEqual(new Uint8Array(await photo.arrayBuffer()), bytes);
+    assert.deepEqual(originals([{ photo, gallery: true }]), {});
   }
 });
 test("batasi impor kosong dan berlebih sebelum decode", async () => {

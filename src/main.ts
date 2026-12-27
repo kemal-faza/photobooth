@@ -500,10 +500,6 @@ function result(mode: "result" | "editor" | "final") {
       retry.append(b);
     });
     panel.append(el("p", "", "Geser foto, cubit atau gulir untuk zoom"), retry);
-    if (all.some((p) => p.gallery))
-      panel.append(
-        el("p", "metadata", "Foto asli dalam ZIP bisa memuat lokasi."),
-      );
     panel.append(
       button("Selesai " + icon("arrow"), () => result("final"), "primary"),
     );

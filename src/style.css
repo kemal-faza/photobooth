@@ -340,9 +340,6 @@ main:is(.result, .editor, .final) {
 .editor .thumbs button {
   width: clamp(62px, 9dvh, 84px);
 }
-.metadata {
-  font-size: 13px;
-}
 #notice {
   position: fixed;
   z-index: 3;

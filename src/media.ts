@@ -2,7 +2,7 @@ import { checkSize } from "./limits.ts";
 import { inspect, decodeFallback, workingCopy } from "./gallery.ts";
 export type Pose = {
   image: HTMLImageElement;
-  photo: Blob;
+  photo?: Blob;
   gallery: boolean;
   clip?: Blob;
   video?: HTMLVideoElement;
@@ -31,9 +31,12 @@ export function blob(c: HTMLCanvasElement, type = "image/png") {
     c.toBlob((b) => (b ? resolve(b) : reject(Error())), type, 0.98),
   );
 }
-export async function photo(file: Blob): Promise<Pose> {
+export async function photo(
+  file: Blob,
+  gallery = file instanceof File,
+): Promise<Pose> {
   const image = new Image();
-  const original = file instanceof File ? await inspect(file) : file;
+  const original = gallery ? await inspect(file as File) : file;
   async function load(data: Blob) {
     if (image.src) URL.revokeObjectURL(image.src);
     image.src = URL.createObjectURL(data);
@@ -46,21 +49,21 @@ export async function photo(file: Blob): Promise<Pose> {
     } catch {
       copy = await decodeFallback(original);
     }
-    if (!copy && file instanceof File) {
+    if (!copy && gallery) {
       const { naturalWidth: w, naturalHeight: h } = image;
       checkSize(w, h);
       if (Math.max(w, h) > 3200) copy = workingCopy(image, w, h);
     }
     if (copy) await load(await blob(copy));
-    return { image, photo: original, gallery: file instanceof File };
+    return { image, photo: gallery ? undefined : original, gallery };
   } catch (e) {
-    URL.revokeObjectURL(image.src);
+    if (image.src) URL.revokeObjectURL(image.src);
     throw e;
   }
 }
 export function release(p?: Pose) {
   if (!p) return;
-  URL.revokeObjectURL(p.image.src);
+  if (p.image.src) URL.revokeObjectURL(p.image.src);
   if (p.video) detach(p.video);
 }
 function detach(video: HTMLVideoElement) {
@@ -230,11 +233,11 @@ export function extension(file: Blob) {
       : undefined;
   return suffix && Object.values(known).includes(suffix) ? suffix : "img";
 }
-export function originals(poses: Pose[]) {
+export function originals(poses: Pick<Pose, "photo" | "clip" | "gallery">[]) {
   const files: Record<string, Blob> = {};
-  poses.forEach(({ photo, clip }, i) => {
-    const ext = extension(photo);
-    files["pose-" + (i + 1) + "." + ext] = photo;
+  poses.forEach(({ photo, clip, gallery }, i) => {
+    if (gallery) return;
+    if (photo) files["pose-" + (i + 1) + "." + extension(photo)] = photo;
     if (clip) files["live-" + (i + 1) + "." + extension(clip)] = clip;
   });
   return files;

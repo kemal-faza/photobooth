@@ -143,6 +143,7 @@ async function check() {
       );
     }
     assert.equal(await page.locator(".slot").count(), 6);
+    assert.equal(await page.locator(".metadata").count(), 0);
     const copies = page.locator('.slot[aria-label*="pose 2,"]');
     assert.equal(await copies.count(), 2);
     const crops = () =>
@@ -188,17 +189,20 @@ async function check() {
     assert.equal(await page.locator(".reset").textContent(), "");
     const ready = page.waitForEvent("download");
     await click("Unduh");
-    const files = unzipSync(await readFile(await (await ready).path()));
-    assert.deepEqual(Buffer.from(files["pose-2.png"]), bytes);
+    const mixedFiles = unzipSync(await readFile(await (await ready).path()));
+    const mixedNames = Object.keys(mixedFiles).sort();
     assert.equal(
-      Buffer.from(files["strip.png"]).equals(Buffer.from(edited, "base64")),
+      Buffer.from(mixedFiles["strip.png"]).equals(
+        Buffer.from(edited, "base64"),
+      ),
       true,
     );
-    assert.equal(Object.keys(files).length, 6);
-    assert(Object.keys(files).some((name) => /^strip\.(mp4|webm)$/.test(name)));
-    assert(
-      Object.keys(files).some((name) => /^live-1\.(mp4|webm)$/.test(name)),
-    );
+    assert.equal(mixedNames.length, 4);
+    assert(mixedNames.includes("pose-1.jpeg"));
+    assert(mixedNames.includes("strip.png"));
+    assert(!mixedNames.some((name) => /^pose-[23]\./.test(name)));
+    assert(mixedNames.some((name) => /^strip\.(mp4|webm)$/.test(name)));
+    assert(mixedNames.some((name) => /^live-1\.(mp4|webm)$/.test(name)));
     page.once("dialog", (d) => d.dismiss());
     await click("Sesi baru");
     await page.waitForSelector(".final");
@@ -206,9 +210,72 @@ async function check() {
     await click("Sesi baru");
     await page.waitForSelector(".stage canvas");
     assert.equal(await page.locator(".thumbs img, video.clip").count(), 0);
+
+    // Skenario 2: semua pose dari galeri -> ZIP hanya berisi strip.png
+    await choose(0, 3);
+    await page.waitForSelector(".sheet");
+    await click("Edit strip");
+    assert.equal(await page.locator(".thumbs img").count(), 3);
+    assert.equal(await page.locator(".metadata").count(), 0);
+    const galleryEdited = await page
+      .locator(".sheet canvas")
+      .evaluate((c) => c.toDataURL().split(",")[1]);
+    await click("Selesai");
+    const galleryReady = page.waitForEvent("download");
+    await click("Unduh");
+    const galleryFiles = unzipSync(
+      await readFile(await (await galleryReady).path()),
+    );
+    const galleryNames = Object.keys(galleryFiles).sort();
+    assert.deepEqual(galleryNames, ["strip.png"]);
+    assert.equal(
+      Buffer.from(galleryFiles["strip.png"]).equals(
+        Buffer.from(galleryEdited, "base64"),
+      ),
+      true,
+    );
+
+    // Skenario 3: semua pose dari kamera -> ZIP berisi strip + semua pose & klip kamera
+    page.once("dialog", (d) => d.accept());
+    await click("Sesi baru");
+    await page.waitForSelector(".stage canvas");
+    assert.equal(await page.locator(".thumbs img, video.clip").count(), 0);
+    await click("Siap");
+    await page.waitForSelector(".sheet", { timeout: 45000 });
+    await click("Edit strip");
+    const cameraEdited = await page
+      .locator(".sheet canvas")
+      .evaluate((c) => c.toDataURL().split(",")[1]);
+    await click("Selesai");
+    const cameraReady = page.waitForEvent("download");
+    await click("Unduh");
+    const cameraFiles = unzipSync(
+      await readFile(await (await cameraReady).path()),
+    );
+    const cameraNames = Object.keys(cameraFiles).sort();
+    assert.equal(
+      Buffer.from(cameraFiles["strip.png"]).equals(
+        Buffer.from(cameraEdited, "base64"),
+      ),
+      true,
+    );
+    assert.equal(cameraNames.length, 8);
+    for (const i of [1, 2, 3]) {
+      assert(cameraNames.includes("pose-" + i + ".jpeg"));
+      assert(
+        cameraNames.some((name) =>
+          new RegExp("^live-" + i + "\\.(mp4|webm)$").test(name),
+        ),
+      );
+    }
+    assert(cameraNames.some((name) => /^strip\.(mp4|webm)$/.test(name)));
+
     assert.deepEqual(problems, []);
+    console.log("ZIP campuran:", mixedNames.join(", "));
+    console.log("ZIP semua galeri:", galleryNames.join(", "));
+    console.log("ZIP semua kamera:", cameraNames.join(", "));
     console.log(
-      "Ulang, kamera terputus, galeri, zoom, ZIP, sesi baru dan jaringan lulus",
+      "Ulang, kamera terputus, galeri, zoom, ZIP (campuran/galeri/kamera), sesi baru dan jaringan lulus",
     );
   } finally {
     await browser.close();

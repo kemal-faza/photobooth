@@ -27,6 +27,87 @@ test("nama file aman dan ZIP mempertahankan isi asli lintas potongan", async () 
   for (const [name, file] of Object.entries(files))
     assert.deepEqual(data[name], new Uint8Array(await file.arrayBuffer()));
 });
+test("ZIP mengecualikan foto galeri pada semua galeri, campuran, dan semua kamera", async () => {
+  const strip = new Blob(["png-strip"], { type: "image/png" });
+  const liveStrip = new Blob(["strip-clip"], { type: "video/webm" });
+  const cam1 = new Blob(["cam1"], { type: "image/jpeg" });
+  const cam2 = new Blob(["cam2"], { type: "image/jpeg" });
+  const cam3 = new Blob(["cam3"], { type: "image/jpeg" });
+  const clip1 = new Blob(["clip1"], { type: "video/webm;codecs=vp8" });
+  const clip2 = new Blob(["clip2"], { type: "video/webm;codecs=vp8" });
+  const gal = new File(["gal"], "galeri.jpg", { type: "image/jpeg" });
+
+  // Semua pose dari galeri -> ZIP hanya berisi strip.png
+  const allGalleryFiles = {
+    ...originals([
+      { photo: gal, gallery: true },
+      { photo: undefined, gallery: true },
+      { photo: gal, clip: clip1, gallery: true },
+    ]),
+    "strip.png": strip,
+  };
+  assert.deepEqual(Object.keys(allGalleryFiles), ["strip.png"]);
+  const allGalleryZip = unzipSync(
+    new Uint8Array(await (await archive(allGalleryFiles)).arrayBuffer()),
+  );
+  assert.deepEqual(Object.keys(allGalleryZip), ["strip.png"]);
+  assert.deepEqual(
+    allGalleryZip["strip.png"],
+    new Uint8Array(await strip.arrayBuffer()),
+  );
+
+  // Campuran galeri + kamera -> hanya foto & klip kamera sesuai nomor pose + strip
+  const mixedFiles = {
+    ...originals([
+      { photo: gal, gallery: true },
+      { photo: cam2, clip: clip2, gallery: false },
+      { photo: undefined, gallery: true },
+      { photo: cam3, gallery: false },
+    ]),
+    "strip.png": strip,
+    "strip.webm": liveStrip,
+  };
+  assert.deepEqual(Object.keys(mixedFiles), [
+    "pose-2.jpeg",
+    "live-2.webm",
+    "pose-4.jpeg",
+    "strip.png",
+    "strip.webm",
+  ]);
+  const mixedZip = unzipSync(
+    new Uint8Array(await (await archive(mixedFiles)).arrayBuffer()),
+  );
+  assert.deepEqual(Object.keys(mixedZip).sort(), [
+    "live-2.webm",
+    "pose-2.jpeg",
+    "pose-4.jpeg",
+    "strip.png",
+    "strip.webm",
+  ]);
+
+  // Semua pose dari kamera -> semua pose & klip + strip
+  const allCameraFiles = {
+    ...originals([
+      { photo: cam1, clip: clip1, gallery: false },
+      { photo: cam2, clip: clip2, gallery: false },
+      { photo: cam3, gallery: false },
+    ]),
+    "strip.png": strip,
+    "strip.webm": liveStrip,
+  };
+  const allCameraZip = unzipSync(
+    new Uint8Array(await (await archive(allCameraFiles)).arrayBuffer()),
+  );
+  assert.deepEqual(Object.keys(allCameraZip).sort(), [
+    "live-1.webm",
+    "live-2.webm",
+    "pose-1.jpeg",
+    "pose-2.jpeg",
+    "pose-3.jpeg",
+    "strip.png",
+    "strip.webm",
+  ]);
+});
 test("tanpa perekam, stop gagal dan error asinkron memakai fallback foto", async (t) => {
   assert.deepEqual(formats(), []);
   class Fake {
