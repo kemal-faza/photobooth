@@ -526,20 +526,12 @@ async function check() {
     const dcPx = await sampleTopPixel();
     assert.equal(dcPx.w, 1200);
     assert.equal(dcPx.h, 1800);
-    // Daniel Caesar v2 (inverted dual-strip): kiri terang di atas & kobalt gelap di bawah; kanan sebaliknya
-    assert(dcPx.top[0] > 185 && dcPx.top[1] > 195 && dcPx.top[2] > 215);
+    // Daniel Caesar (Opsi C inverted dual-strip): kiri gelap di atas & kobalt elektrik di bawah; kanan sebaliknya
+    assert(dcPx.top[0] < 50 && dcPx.top[1] < 50 && dcPx.top[2] < 60);
+    assert(dcPx.bot[2] > 140 && dcPx.bot[2] > dcPx.bot[0] + 60);
+    assert(dcPx.rightTop[2] > 140 && dcPx.rightTop[2] > dcPx.rightTop[0] + 60);
     assert(
-      dcPx.bot[0] < 60 && dcPx.bot[2] > 50 && dcPx.bot[2] > dcPx.bot[0] + 35,
-    );
-    assert(
-      dcPx.rightTop[0] < 60 &&
-        dcPx.rightTop[2] > 50 &&
-        dcPx.rightTop[2] > dcPx.rightTop[0] + 35,
-    );
-    assert(
-      dcPx.rightBot[0] > 185 &&
-        dcPx.rightBot[1] > 195 &&
-        dcPx.rightBot[2] > 215,
+      dcPx.rightBot[0] < 50 && dcPx.rightBot[1] < 50 && dcPx.rightBot[2] < 60,
     );
     // Verifikasi posisi slot staggered: slot pertama strip kiri jauh lebih rendah daripada strip kanan
     const slotTops = await dcPage
