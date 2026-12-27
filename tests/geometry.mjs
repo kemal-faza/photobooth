@@ -1,0 +1,38 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { shuffle, clamp, scale } from "../src/geometry.ts";
+test("dua strip lengkap, tidak sejajar dan berubah", () => {
+  assert.throws(() => shuffle(1));
+  for (let n = 2; n <= 20; n++) {
+    let last = [];
+    for (let k = 0; k < 50; k++) {
+      const next = shuffle(n, last);
+      assert.notDeepEqual(next, last);
+      assert.equal(next.length, n * 2);
+      for (let i = 0; i < n; i++) {
+        assert.ok(next.slice(0, n).includes(i) && next.slice(n).includes(i));
+        assert.notEqual(next[i], next[i + n]);
+      }
+      last = next;
+    }
+  }
+});
+test("pusat aman di setiap rasio setelah acak", () => {
+  const slots = [
+    { w: 100, h: 500 },
+    { w: 520, h: 400 },
+    { w: 530, h: 250 },
+  ];
+  for (const ratio of [0.3, 1, 1.777, 4])
+    for (const z of [0.5, 1, 2, 6, 10])
+      for (const x of [-1, 0.47, 2]) {
+        const view = clamp({ x, y: 1 - x, z }, ratio, slots);
+        assert.ok(view.z >= 1 && view.z <= 6);
+        for (const s of slots) {
+          const h = scale(ratio, s, view.z);
+          assert.ok(Math.min(view.x, 1 - view.x) * h * ratio >= s.w / 2 - 1e-8);
+          assert.ok(Math.min(view.y, 1 - view.y) * h >= s.h / 2 - 1e-8);
+        }
+        assert.deepEqual(clamp({ ...view }, ratio, slots.toReversed()), view);
+      }
+});
