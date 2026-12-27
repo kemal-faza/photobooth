@@ -6,9 +6,9 @@ Gunakan Node.js 24 dan jalankan `npm ci`, lalu `npm run dev`. Kamera membutuhkan
 
 ## Album
 
-Salin struktur `src/albums/alkateri` ke folder baru. Ekspor konfigurasi default dari index.ts dengan nama, aksen, ukuran kanvas dan daftar kotak pembatas slot pada strip kiri dalam piksel. Rasio setiap slot mengikuti lebar dan tingginya. Setiap slot mewakili satu pose, minimal dua. Salinan kanan bergeser setengah lebar kanvas.
+Aplikasi menyediakan beberapa frame di `src/albums/` (saat ini **Alkateri** dan **Daniel Caesar**). Salin struktur salah satu folder album ke folder baru untuk menambah frame berikutnya. Ekspor konfigurasi default dari `index.ts` dengan nama, aksen, ukuran kanvas, dan daftar kotak pembatas slot pada strip kiri dalam piksel. Rasio setiap slot mengikuti lebar dan tingginya. Setiap slot mewakili satu pose, minimal dua. Salinan kanan bergeser setengah lebar kanvas.
 
-Sediakan tiga PNG seukuran kanvas. Mask putih di atas hitam menentukan bentuk slot untuk interaksi dan panduan kamera. Overlay harus transparan di area mask dan menutup bagian lain. Preview menampilkan hasil dengan slot hitam. Katalog muncul otomatis mulai dua album.
+Sediakan tiga PNG seukuran kanvas (`mask.png`, `overlay.png`, `preview.png`) serta opsional `thumb.webp` kecil untuk pratinjau kartu pemilih agar muatan awal tetap ringan (aset `mask.png` dan `overlay.png` dimuat malas saat frame dipilih/dimulai). Mask putih di atas hitam menentukan bentuk slot untuk interaksi dan panduan kamera. Overlay harus transparan di area mask dan menutup bagian lain. Preview menampilkan hasil dengan slot hitam. Pemilih frame di beranda dan pengalih frame di **Edit strip** muncul otomatis mulai dua album.
 
 ## Pemeriksaan browser
 

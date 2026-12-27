@@ -26,12 +26,14 @@ import {
   type Pose,
 } from "./media";
 
-const albums = Object.values(
+const albums = Object.entries(
   import.meta.glob<Album>("./albums/*/index.ts", {
     eager: true,
     import: "default",
   }),
-);
+)
+  .sort(([a], [b]) => a.localeCompare(b))
+  .map(([, entry]) => entry);
 const root = document.querySelector("main")!;
 const notice = document.querySelector<HTMLElement>("#notice")!;
 const paths = {
@@ -92,43 +94,74 @@ function home() {
     Object.assign(el("span", "mark"), { innerHTML: icon("camera") }),
   );
   const art = new Image();
+  art.className = "preview";
   art.alt = "Pratinjau dua strip";
   const label = el("h2"),
     copy = el("p");
+  const cards: HTMLButtonElement[] = [];
   function choose(a: Album) {
     album = a;
     document.documentElement.style.setProperty("--accent", a.accent);
     art.src = a.preview;
+    art.alt = "Pratinjau dua strip " + a.name;
     label.textContent = a.name;
     copy.textContent =
       "Isi " + a.slots.length + " pose dari kamera atau galeri";
+    cards.forEach((card, i) => {
+      const active = albums[i] === a;
+      card.classList.toggle("selected", active);
+      card.setAttribute("aria-checked", String(active));
+    });
+  }
+  root.append(title, art);
+  if (albums.length > 1) {
+    const picker = el("div", "frames");
+    picker.setAttribute("role", "radiogroup");
+    picker.setAttribute("aria-label", "Pilih frame");
+    albums.forEach((a, i) => {
+      const card = button("", () => choose(a), "frame-card");
+      card.type = "button";
+      card.setAttribute("role", "radio");
+      const thumb = new Image();
+      thumb.src = a.thumb ?? a.preview;
+      thumb.alt = "";
+      thumb.loading = a === album ? "eager" : "lazy";
+      thumb.decoding = "async";
+      card.append(thumb, el("span", "frame-name", a.name));
+      card.onkeydown = (e) => {
+        if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+        e.preventDefault();
+        const next =
+          (i + (e.key === "ArrowRight" ? 1 : albums.length - 1)) %
+          albums.length;
+        choose(albums[next]);
+        cards[next].focus();
+      };
+      cards.push(card);
+      picker.append(card);
+    });
+    root.append(picker);
+  } else {
+    root.append(label);
   }
   choose(album);
-  root.append(title);
-  if (albums.length > 1) {
-    const select = document.createElement("select");
-    select.setAttribute("aria-label", "Album");
-    albums.forEach((a) =>
-      select.add(new Option(a.name, a.name, a === album, a === album)),
-    );
-    select.onchange = () => choose(albums[select.selectedIndex]);
-    root.append(select);
-  }
   const start = button(
     "Mulai " + icon("arrow"),
     async () => {
       start.disabled = true;
+      cards.forEach((c) => (c.disabled = true));
       try {
         layout = await frame(album);
         reset();
       } catch {
         tell("Bingkai gagal dimuat. Coba lagi.");
         start.disabled = false;
+        cards.forEach((c) => (c.disabled = false));
       }
     },
     "primary",
   );
-  root.append(art, label, copy, start);
+  root.append(copy, start);
 }
 function clear() {
   poses.forEach(release);
@@ -494,13 +527,27 @@ function result(mode: "result" | "editor" | "final", activePose = 0) {
   }
   if (mode === "editor") {
     let selected = Math.min(Math.max(activePose, 0), all.length - 1);
+    let closed = false;
+    let switchRequest = 0;
+    let switching = false;
     const thumbButtons: HTMLButtonElement[] = [];
+    const switchButtons: HTMLButtonElement[] = [];
     const retake = button("", () => prepare(selected), "retake");
     const done = button(
       "Selesai " + icon("arrow"),
       () => result("final"),
       "primary",
     );
+    cleanup = () => {
+      closed = true;
+    };
+    function setBusy(state: boolean) {
+      switching = state;
+      retake.disabled = state;
+      done.disabled = state;
+      thumbButtons.forEach((b) => (b.disabled = state));
+      switchButtons.forEach((b) => (b.disabled = state));
+    }
     function select(pose: number) {
       selected = pose;
       thumbButtons.forEach((b, idx) => {
@@ -512,6 +559,41 @@ function result(mode: "result" | "editor" | "final", activePose = 0) {
         slot.classList.toggle("active", Number(slot.dataset.pose) === selected);
       });
       retake.innerHTML = icon("reset") + " Take ulang Pose " + (selected + 1);
+    }
+    const compatible = albums.filter((a) => a.slots.length === all.length);
+    function syncSwitch() {
+      switchButtons.forEach((b, idx) => {
+        const active = compatible[idx] === album;
+        b.classList.toggle("selected", active);
+        b.setAttribute("aria-checked", String(active));
+      });
+    }
+    async function switchAlbum(next: Album) {
+      if (switching || next === album) return;
+      const req = ++switchRequest;
+      setBusy(true);
+      try {
+        const nextLayout = await frame(next);
+        if (closed || req !== switchRequest) return;
+        album = next;
+        layout = nextLayout;
+        document.documentElement.style.setProperty("--accent", album.accent);
+        host.style.setProperty("--ratio", String(album.width / album.height));
+        if (screen.width !== album.width || screen.height !== album.height) {
+          screen.width = album.width;
+          screen.height = album.height;
+        }
+        screen.setAttribute("aria-label", "Dua strip " + album.name);
+        layout.controls(host, all, order, redraw, select);
+        select(selected);
+        redraw();
+        syncSwitch();
+      } catch {
+        if (!closed && req === switchRequest)
+          tell("Bingkai gagal dimuat. Coba lagi.");
+      } finally {
+        if (!closed && req === switchRequest) setBusy(false);
+      }
     }
     layout.controls(host, all, order, redraw, select);
     const retry = el("div", "thumbs");
@@ -526,15 +608,33 @@ function result(mode: "result" | "editor" | "final", activePose = 0) {
     });
     const actions = el("div", "actions editor-actions");
     actions.append(retake, done);
-    panel.append(
+    const items: HTMLElement[] = [
       el(
         "p",
         "",
         "Geser/cubit foto. Take ulang mengganti slot kiri & kanan pose terpilih.",
       ),
       retry,
-      actions,
-    );
+    ];
+    if (compatible.length > 1) {
+      const switcher = el("div", "frame-switch");
+      switcher.setAttribute("role", "radiogroup");
+      switcher.setAttribute("aria-label", "Ganti frame");
+      compatible.forEach((a) => {
+        const pill = button("", () => void switchAlbum(a), "frame-pill");
+        pill.type = "button";
+        pill.setAttribute("role", "radio");
+        const dot = el("span", "swatch");
+        dot.style.background = a.accent;
+        pill.append(dot, el("span", "", a.name));
+        switchButtons.push(pill);
+        switcher.append(pill);
+      });
+      syncSwitch();
+      items.push(switcher);
+    }
+    items.push(actions);
+    panel.append(...items);
     select(selected);
     return;
   }

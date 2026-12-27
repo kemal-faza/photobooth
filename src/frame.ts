@@ -193,9 +193,8 @@ export async function frame(a: Album) {
       };
       return button;
     });
-    host.querySelectorAll("button").forEach((b) => b.remove());
-    if (shapes.parentElement !== host) host.append(shapes);
-    host.append(...buttons);
+    host.querySelectorAll("button, svg").forEach((node) => node.remove());
+    host.append(shapes, ...buttons);
   }
   return { guide, draw, controls, resetPose };
 }

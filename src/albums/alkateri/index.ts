@@ -2,6 +2,7 @@ import type { Album } from "../../geometry";
 import mask from "./mask.png";
 import overlay from "./overlay.png";
 import preview from "./preview.png";
+import thumb from "./thumb.webp";
 export default {
   name: "Alkateri",
   accent: "#30d7eb",
@@ -10,6 +11,7 @@ export default {
   mask,
   overlay,
   preview,
+  thumb,
   slots: [
     { x: 45, y: 115, w: 508, h: 478 },
     { x: 61, y: 608, w: 482, h: 491 },

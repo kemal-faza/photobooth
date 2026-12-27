@@ -425,13 +425,143 @@ async function check() {
     assert.deepEqual(iosProblems, []);
     await iosPage.close();
 
+    // Skenario 5: Katalog multi-frame, lazy loading, pilih Daniel Caesar, ganti frame di Edit Strip, render & ZIP
+    const dcPage = await browser.newPage({
+      viewport: { width: 390, height: 844 },
+    });
+    const dcProblems = [];
+    const requestedUrls = [];
+    dcPage.on("pageerror", (e) => dcProblems.push(String(e)));
+    dcPage.on("request", (r) => {
+      requestedUrls.push(r.url());
+      if (
+        r.method() !== "GET" ||
+        (!r.url().startsWith("blob:") &&
+          new URL(r.url()).origin !== new URL(url).origin)
+      )
+        dcProblems.push(r.method() + " " + r.resourceType());
+    });
+    await dcPage.addInitScript(() => {
+      navigator.mediaDevices.getUserMedia = async () => {
+        const source = document.createElement("canvas");
+        source.width = 640;
+        source.height = 480;
+        const g = source.getContext("2d");
+        const stream = source.captureStream(25);
+        const timer = setInterval(() => {
+          if (!stream.active) {
+            clearInterval(timer);
+            return;
+          }
+          g.fillStyle = "#e8a87c";
+          g.fillRect(0, 0, 640, 480);
+        }, 40);
+        return stream;
+      };
+    });
+    await dcPage.goto(url);
+    await dcPage.waitForSelector(".frames");
+    const alkRadio = dcPage.getByRole("radio", { name: "Alkateri" });
+    const dcRadio = dcPage.getByRole("radio", { name: "Daniel Caesar" });
+    assert.equal(await alkRadio.getAttribute("aria-checked"), "true");
+    assert.equal(await dcRadio.getAttribute("aria-checked"), "false");
+    // Lazy-load check: tidak ada mask.png maupun overlay.png yang diunduh di beranda awal
+    assert.equal(
+      requestedUrls.some((u) => /(?:overlay|mask).*\.png/i.test(u)),
+      false,
+      "overlay/mask tidak boleh dimuat sebelum Mulai",
+    );
+    await dcRadio.click();
+    assert.equal(await dcRadio.getAttribute("aria-checked"), "true");
+    assert.equal(
+      await dcPage.locator(".home .preview").getAttribute("alt"),
+      "Pratinjau dua strip Daniel Caesar",
+    );
+    await dcPage.getByRole("button", { name: "Mulai", exact: true }).click();
+    await dcPage.waitForSelector(".stage canvas");
+    const dcChooser = dcPage.waitForEvent("filechooser");
+    await dcPage.locator(".thumbs button").nth(0).click();
+    await (
+      await dcChooser
+    ).setFiles(
+      Array(3).fill({
+        name: "sample.png",
+        mimeType: "image/png",
+        buffer: bytes,
+      }),
+    );
+    await dcPage.waitForSelector(".sheet");
+    assert.equal(await dcPage.locator("button").count(), 1);
+    await dcPage
+      .getByRole("button", { name: "Edit strip", exact: true })
+      .click();
+    assert.equal(await dcPage.locator(".slot").count(), 6);
+    assert.equal(await dcPage.locator(".sheet svg").count(), 1);
+
+    const sampleTopPixel = () =>
+      dcPage.locator(".sheet canvas").evaluate((c) => {
+        const g = c.getContext("2d");
+        const top = Array.from(g.getImageData(300, 20, 1, 1).data);
+        const bot = Array.from(g.getImageData(300, 1785, 1, 1).data);
+        return { top, bot, w: c.width, h: c.height };
+      });
+    const dcPx = await sampleTopPixel();
+    assert.equal(dcPx.w, 1200);
+    assert.equal(dcPx.h, 1800);
+    // Daniel Caesar: langit kobalt biru di atas (B dominan > 140), gelap di dasar bawah (RGB < 50)
+    assert(dcPx.top[2] > 140 && dcPx.top[2] > dcPx.top[0] + 60);
+    assert(dcPx.bot[0] < 50 && dcPx.bot[1] < 50 && dcPx.bot[2] < 60);
+
+    // Uji ganti frame di Edit Strip tanpa menghapus pose, lalu kembali ke Daniel Caesar
+    await dcPage.getByRole("radio", { name: "Alkateri" }).click();
+    await dcPage.waitForFunction(
+      () =>
+        document
+          .querySelector('.frame-pill[aria-checked="true"]')
+          ?.textContent?.includes("Alkateri") &&
+        !document.querySelector("button.primary")?.disabled,
+    );
+    assert.equal(await dcPage.locator(".thumbs img").count(), 3);
+    assert.equal(await dcPage.locator(".sheet svg").count(), 1);
+    const alkPx = await sampleTopPixel();
+    // Alkateri: langit biru-cyan terang di atas (G tinggi > 140)
+    assert(alkPx.top[1] > 140 && alkPx.top[2] > 170);
+
+    await dcPage.getByRole("radio", { name: "Daniel Caesar" }).click();
+    await dcPage.waitForFunction(
+      () =>
+        document
+          .querySelector('.frame-pill[aria-checked="true"]')
+          ?.textContent?.includes("Daniel Caesar") &&
+        !document.querySelector("button.primary")?.disabled,
+    );
+    assert.equal(await dcPage.locator(".sheet svg").count(), 1);
+    const dcEdited = await dcPage
+      .locator(".sheet canvas")
+      .evaluate((c) => c.toDataURL().split(",")[1]);
+
+    await dcPage.getByRole("button", { name: "Selesai", exact: true }).click();
+    // Layar akhir tetap minimal: hanya Unduh + ikon Sesi baru (2 tombol)
+    assert.equal(await dcPage.locator("button").count(), 2);
+    const dcDownload = dcPage.waitForEvent("download");
+    await dcPage.getByRole("button", { name: "Unduh", exact: true }).click();
+    const dcFiles = unzipSync(await readFile(await (await dcDownload).path()));
+    assert.deepEqual(Object.keys(dcFiles).sort(), ["strip.png"]);
+    assert.equal(
+      Buffer.from(dcFiles["strip.png"]).equals(Buffer.from(dcEdited, "base64")),
+      true,
+    );
+    assert.deepEqual(dcProblems, []);
+    await dcPage.close();
+
     assert.deepEqual(problems, []);
     console.log("ZIP campuran:", mixedNames.join(", "));
     console.log("ZIP semua galeri:", galleryNames.join(", "));
     console.log("ZIP semua kamera:", cameraNames.join(", "));
     console.log("ZIP fallback iOS/WebKit:", iosNames.join(", "));
+    console.log("ZIP Daniel Caesar:", Object.keys(dcFiles).join(", "));
     console.log(
-      "Ulang, Take ulang Edit Strip, kamera terputus, galeri, zoom, ZIP (campuran/galeri/kamera/fallback), sesi baru dan jaringan lulus",
+      "Ulang, Take ulang Edit Strip, multi-frame (Alkateri & Daniel Caesar), lazy-load, kamera terputus, galeri, zoom, ZIP (campuran/galeri/kamera/fallback), sesi baru dan jaringan lulus",
     );
   } finally {
     await browser.close();

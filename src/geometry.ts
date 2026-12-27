@@ -8,6 +8,7 @@ export type Album = {
   mask: string;
   overlay: string;
   preview: string;
+  thumb?: string;
 };
 export type View = { x: number; y: number; z: number };
 export const initial = (): View => ({ x: 0.5, y: 0.5, z: 1 });
