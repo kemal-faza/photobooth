@@ -1,7 +1,7 @@
 import { flashControl } from "./flash";
 import { GalleryError } from "./limits";
 import "./style.css";
-import { shuffle, type Album } from "./geometry";
+import { sessionOrder, type Album } from "./geometry";
 import { frame } from "./frame";
 import {
   photo,
@@ -77,6 +77,7 @@ function tell(text: string) {
 }
 let album = albums[0],
   layout: Awaited<ReturnType<typeof frame>>;
+let orderFor: ReturnType<typeof sessionOrder>;
 let poses: (Pose | undefined)[] = [],
   order: number[] = [];
 let cleanup = () => {};
@@ -174,7 +175,8 @@ function home() {
 function clear() {
   poses.forEach(release);
   poses = Array(album.slots.length).fill(undefined);
-  order = shuffle(poses.length);
+  orderFor = sessionOrder(poses.length);
+  order = orderFor(album);
 }
 function reset() {
   clear();
@@ -584,6 +586,7 @@ function result(mode: "result" | "editor" | "final", activePose = 0) {
         const nextLayout = await frame(next);
         if (closed || req !== switchRequest) return;
         album = next;
+        order = orderFor(album);
         layout = nextLayout;
         applyAccent(album.accent);
         host.style.setProperty("--ratio", String(album.width / album.height));

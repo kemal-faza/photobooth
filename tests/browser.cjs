@@ -294,6 +294,29 @@ async function check() {
     await click("Edit strip");
     assert.equal(await page.locator(".thumbs img").count(), 3);
     assert.equal(await page.locator(".metadata").count(), 0);
+    const poseOrder = () =>
+      page
+        .locator(".slot")
+        .evaluateAll((slots) => slots.map((s) => Number(s.dataset.pose)));
+    const switchTo = async (name) => {
+      const radio = page.getByRole("radio", { name, exact: true });
+      await radio.click();
+      await page
+        .locator('.frame-pill[aria-checked="true"]')
+        .filter({ hasText: name })
+        .waitFor();
+    };
+    const originalOrder = await poseOrder();
+    await switchTo("FSTVLST");
+    const ordered = await poseOrder();
+    assert.deepEqual(ordered.slice(0, 3), [0, 1, 2]);
+    assert.deepEqual(ordered.slice(3).sort(), [0, 1, 2]);
+    assert.notDeepEqual(ordered.slice(3), [0, 1, 2]);
+    await switchTo("Alkateri");
+    assert.deepEqual(await poseOrder(), originalOrder);
+    await switchTo("FSTVLST");
+    await page.locator(".slot").nth(3).press("=");
+    assert.deepEqual(await poseOrder(), ordered);
     const galleryEdited = await page
       .locator(".sheet canvas")
       .evaluate((c) => c.toDataURL().split(",")[1]);
@@ -441,7 +464,7 @@ async function check() {
     assert.deepEqual(iosProblems, []);
     await iosPage.close();
 
-    // Skenario 5: Katalog multi-frame (Alkateri, Daniel Caesar, Dongker), lazy loading, ganti frame di Edit Strip, render & ZIP
+    // Skenario 5: Katalog multi-frame, lazy loading, ganti frame di Edit Strip, render & ZIP
     const dcPage = await browser.newPage({
       viewport: { width: 390, height: 844 },
     });
@@ -480,11 +503,11 @@ async function check() {
     const alkRadio = dcPage.getByRole("radio", { name: "Alkateri" });
     const dcRadio = dcPage.getByRole("radio", { name: "Daniel Caesar" });
     const dongkerRadio = dcPage.getByRole("radio", { name: "Dongker" });
-    assert.equal(await dcPage.locator(".frame-card").count(), 3);
+    assert.equal(await dcPage.locator(".frame-card").count(), 4);
     assert.equal(await alkRadio.getAttribute("aria-checked"), "true");
     assert.equal(await dcRadio.getAttribute("aria-checked"), "false");
     assert.equal(await dongkerRadio.getAttribute("aria-checked"), "false");
-    // Pastikan 3 kartu frame pas 1 baris rapi di mobile tanpa overflow horizontal
+    // Pastikan 4 kartu frame pas 1 baris rapi di mobile tanpa overflow horizontal
     const mobileCards = await dcPage.locator(".frame-card").evaluateAll((els) =>
       els.map((e) => {
         const r = e.getBoundingClientRect();
@@ -495,17 +518,22 @@ async function check() {
       mobileCards.every(
         (c) =>
           Math.abs(c.y - mobileCards[0].y) < 2 &&
-          c.w >= 95 &&
+          c.w >= 80 &&
           c.h >= 58 &&
           c.right <= 390,
       ),
-      "3 kartu frame di mobile harus 1 baris proporsional tanpa overflow",
+      "4 kartu frame di mobile harus 1 baris proporsional tanpa overflow",
     );
     // Lazy-load check: tidak ada mask.png maupun overlay.png yang diunduh di beranda awal
     assert.equal(
       requestedUrls.some((u) => /(?:overlay|mask).*\.png/i.test(u)),
       false,
       "overlay/mask tidak boleh dimuat sebelum Mulai",
+    );
+    await dcPage.getByRole("radio", { name: "FSTVLST" }).click();
+    assert.equal(
+      await dcPage.locator(".home .preview").getAttribute("alt"),
+      "Preview dua strip FSTVLST",
     );
     await dcRadio.click();
     assert.equal(await dcRadio.getAttribute("aria-checked"), "true");
@@ -546,7 +574,7 @@ async function check() {
       .click();
     assert.equal(await dcPage.locator(".slot").count(), 6);
     assert.equal(await dcPage.locator(".sheet svg").count(), 1);
-    assert.equal(await dcPage.locator(".frame-pill").count(), 3);
+    assert.equal(await dcPage.locator(".frame-pill").count(), 4);
 
     const sampleTopPixel = () =>
       dcPage.locator(".sheet canvas").evaluate((c) => {
@@ -668,7 +696,7 @@ async function check() {
     console.log("ZIP fallback iOS/WebKit:", iosNames.join(", "));
     console.log("ZIP Dongker:", Object.keys(dcFiles).join(", "));
     console.log(
-      "Ulang, Take ulang Edit Strip, multi-frame (Alkateri, Daniel Caesar & Dongker), lazy-load, kamera terputus, galeri, zoom, ZIP (campuran/galeri/kamera/fallback), sesi baru dan jaringan lulus",
+      "Ulang, Take ulang Edit Strip, multi-frame (Alkateri, Daniel Caesar, Dongker & FSTVLST), lazy-load, kamera terputus, galeri, zoom, ZIP (campuran/galeri/kamera/fallback), sesi baru dan jaringan lulus",
     );
   } finally {
     await browser.close();

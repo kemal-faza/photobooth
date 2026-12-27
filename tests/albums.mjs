@@ -140,7 +140,7 @@ async function parseAlbumConfig(dir) {
   return { name, accent, width, height, slots, rightSlots };
 }
 
-test("katalog album berisi Alkateri, Daniel Caesar, dan Dongker dengan geometri serta aset valid", async () => {
+test("katalog album berisi Alkateri, Daniel Caesar, Dongker, dan FSTVLST dengan geometri serta aset valid", async () => {
   const entries = (await readdir(ALBUMS_DIR, { withFileTypes: true }))
     .filter((d) => d.isDirectory())
     .map((d) => d.name)
@@ -148,6 +148,8 @@ test("katalog album berisi Alkateri, Daniel Caesar, dan Dongker dengan geometri 
   assert.ok(entries.includes("alkateri"), "Album alkateri harus ada");
   assert.ok(entries.includes("daniel-caesar"), "Album daniel-caesar harus ada");
   assert.ok(entries.includes("dongker"), "Album dongker harus ada");
+
+  assert.ok(entries.includes("fstvlst"), "Album FSTVLST harus ada");
 
   const names = new Set();
   for (const slug of entries) {

@@ -6,6 +6,7 @@ export type Album = {
   height: number;
   slots: Slot[];
   rightSlots?: Slot[];
+  sequentialLeft?: boolean;
   mask: string;
   overlay: string;
   preview: string;
@@ -22,16 +23,37 @@ export function stripSlots(
 }
 export type View = { x: number; y: number; z: number };
 export const initial = (): View => ({ x: 0.5, y: 0.5, z: 1 });
-export function shuffle(n: number, previous: number[] = []) {
+function permutation(n: number) {
   if (n < 2) throw Error("Minimal dua pose");
   const ids = Array.from({ length: n }, (_, i) => i);
   for (let i = n - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [ids[i], ids[j]] = [ids[j], ids[i]];
   }
+  return ids;
+}
+export function shuffle(n: number, previous: number[] = []) {
+  const ids = permutation(n);
   if (ids.every((id, i) => previous[i] === id)) ids.push(ids.shift()!);
   const shift = 1 + Math.floor(Math.random() * (n - 1));
   return [...ids, ...ids.slice(shift), ...ids.slice(0, shift)];
+}
+// Keep both orderings for the session, even when the editor switches albums.
+export function sessionOrder(n: number) {
+  const standard = shuffle(n);
+  let sequential: number[] | undefined;
+  return (album: Pick<Album, "sequentialLeft">) => {
+    if (!album.sequentialLeft) return standard;
+    if (!sequential) {
+      const left = Array.from({ length: n }, (_, i) => i);
+      let right: number[];
+      do {
+        right = permutation(n);
+      } while (right.every((id, i) => id === i));
+      sequential = [...left, ...right];
+    }
+    return sequential;
+  };
 }
 export const scale = (ratio: number, s: Slot, z: number) =>
   Math.max(s.w / ratio, s.h) * z;

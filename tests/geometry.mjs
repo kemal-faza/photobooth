@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   shuffle,
+  sessionOrder,
   clamp,
   scale,
   maskPath,
@@ -21,6 +22,20 @@ test("dua strip lengkap, tidak sejajar dan berubah", () => {
       }
       last = next;
     }
+  }
+});
+test("urutan per sesi tetap saat berganti frame, termasuk FSTVLST", () => {
+  const left = [0, 1, 2];
+  for (let i = 0; i < 50; i++) {
+    const order = sessionOrder(3);
+    const standard = order({}).slice();
+    const fstvlst = order({ sequentialLeft: true }).slice();
+    assert.deepEqual(fstvlst.slice(0, 3), left);
+    assert.deepEqual(fstvlst.slice(3).sort(), left);
+    assert.notDeepEqual(fstvlst.slice(3), left);
+    assert.deepEqual(order({}), standard);
+    assert.ok(standard.slice(0, 3).every((id, j) => id !== standard[j + 3]));
+    assert.deepEqual(order({ sequentialLeft: true }), fstvlst);
   }
 });
 test("pusat aman di setiap rasio setelah acak", () => {
