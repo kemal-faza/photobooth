@@ -12,12 +12,14 @@ Sediakan tiga PNG seukuran kanvas. Mask putih di atas hitam menentukan bentuk sl
 
 ## Pemeriksaan browser
 
-Untuk uji integrasi dengan Chrome dan Playwright yang sudah terpasang global, jalankan server lokal lalu gunakan `NODE_PATH=$(npm root -g) node tests/browser.cjs`. Skrip memakai kamera simulasi, gambar sintetis dan aktivasi unduhan yang disimulasikan kedaluwarsa. Pemeriksaan perangkat fisik tetap diperlukan untuk perilaku Safari dan kamera asli.
+Untuk uji integrasi dengan Chrome dan Playwright yang sudah terpasang global, jalankan server lokal lalu gunakan `NODE_PATH=$(npm root -g) node tests/browser.cjs`. Skrip memakai kamera simulasi dengan teks dan warna asimetris untuk memeriksa orientasi foto dan klip. Pemeriksaan perangkat fisik tetap diperlukan untuk perilaku Safari dan kamera asli.
 
-Foto galeri dengan sisi lebih dari 3200 piksel memakai salinan kerja yang diperkecil di editor dan strip. Unduhan asli tetap utuh. Jika izin unduhan sementara browser habis saat ekspor, ketuk tombol unduh pada dialog setelah file siap.
+Foto galeri dengan sisi lebih dari 3200 piksel memakai salinan kerja yang diperkecil di editor dan strip. File galeri asli tetap utuh. Kamera depan mencerminkan preview, foto dan klip secara horizontal. Kamera belakang dan gambar galeri mempertahankan orientasi. Bila browser tidak melaporkan arah kamera, aplikasi mengikuti arah yang dipilih.
+
+Setelah semua pose terisi, pilih **Edit strip**. Setiap slot punya posisi dan zoom sendiri. Ikon ulang di editor mengganti satu pose sumber dan mengatur ulang dua crop pose itu. **Selesai** memulai pemutaran dan menyiapkan ZIP di perangkat. Saat siap, **Unduh** langsung menyimpan seluruh hasil dalam satu ZIP.
 
 - Tolak kamera dan isi dari galeri. Pastikan foto langsung terbuka setelah semua pose terisi.
-- Izinkan kamera, isi satu foto dari galeri dan ambil sisanya. Coba ulang saat jeda dan dari hasil. Pastikan kamera berhenti saat hasil terbuka.
+- Izinkan kamera, isi satu foto dari galeri dan ambil sisanya. Periksa countdown 5 detik, jeda Ganti pose 3 detik dan tombol ulang di jeda serta editor. Pastikan kamera berhenti saat hasil terbuka.
 - Pada perangkat dengan MediaRecorder, periksa loop tanpa audio. Uji ulang tanpa MediaRecorder untuk fallback foto.
-- Geser dan cubit foto, atau gunakan roda mouse. Saat slot terfokus gunakan tombol panah dan + atau -. Periksa kedua salinan setelah mengacak.
+- Geser dan cubit foto, atau gunakan roda mouse. Saat slot terfokus gunakan tombol panah dan + atau -. Periksa bahwa hanya slot yang diedit berubah dan urutan tetap sama sampai ekspor.
 - Periksa dimensi PNG, video jika tersedia, berkas asli, ZIP, dan permintaan jaringan. Konfirmasi sesi baru dan periksa bahwa semua pose kosong.

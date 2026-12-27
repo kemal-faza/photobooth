@@ -41,10 +41,29 @@ async function check() {
         }),
       );
     };
+    // The source has red on the left. Only front-camera output should swap it.
     await page.addInitScript(() => {
-      Object.defineProperty(navigator, "userActivation", {
-        value: { isActive: false },
-      });
+      navigator.mediaDevices.getUserMedia = async () => {
+        const source = document.createElement("canvas");
+        source.width = 640;
+        source.height = 480;
+        const g = source.getContext("2d");
+        const stream = source.captureStream(25);
+        const timer = setInterval(() => {
+          if (!stream.active) {
+            clearInterval(timer);
+            return;
+          }
+          g.fillStyle = "red";
+          g.fillRect(0, 0, 320, 480);
+          g.fillStyle = "blue";
+          g.fillRect(320, 0, 320, 480);
+          g.fillStyle = "white";
+          g.font = "42px sans-serif";
+          g.fillText("ABC 123", 220, 215);
+        }, 40);
+        return stream;
+      };
     });
     await page.goto(url);
     const bytes = Buffer.from(
@@ -63,8 +82,36 @@ async function check() {
     );
     await click("Mulai");
     await page.waitForSelector(".stage canvas");
+    assert.equal(
+      await page.locator(".stage").evaluate((e) => e.clientHeight),
+      844,
+    );
+    const preview = page.locator(".stage video");
+    const mirrored = () =>
+      preview.evaluate(
+        (v) => new DOMMatrix(getComputedStyle(v).transform).a === -1,
+      );
+    assert(await mirrored());
+    await click("Ganti kamera depan atau belakang");
+    await page.waitForSelector(".stage canvas");
+    assert(!(await mirrored()));
+    await click("Ganti kamera depan atau belakang");
+    await page.waitForSelector(".stage canvas");
+    assert(await mirrored());
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await click("Siap");
+    await page.waitForSelector(".digit");
+    assert.equal(
+      await page
+        .locator(".digit")
+        .evaluate((e) => getComputedStyle(e).animationName),
+      "none",
+    );
+    await page.waitForSelector(".counter.change");
+    assert.equal(await page.locator(".actions .reset").textContent(), "");
     await click("Ulang pose 1");
+    await page.waitForTimeout(3150);
+    assert.equal(await page.locator(".digit").count(), 0);
     const pose = page.locator(".thumbs img").first();
     const original = await pose.getAttribute("src");
     assert(await page.getByText("Batal").isEnabled());
@@ -78,32 +125,83 @@ async function check() {
     await click("Batal");
     await choose(1, 2);
     await page.waitForSelector(".sheet");
-    await click("Lihat foto");
-    assert(
-      await page.evaluate(() =>
-        [...document.querySelectorAll("video")].every((v) => v.paused),
-      ),
-    );
-    await click("Acak");
-    const slot = page.locator(".slot").first();
-    await slot.focus();
-    const pixels = () =>
-      page.locator(".sheet canvas").evaluate((c) => c.toDataURL());
-    const first = await pixels();
+    assert.equal(await page.locator("button").count(), 1);
+    await click("Edit strip");
+    for (const media of [
+      page.locator(".thumbs img").first(),
+      page.locator("video.clip"),
+    ]) {
+      assert(
+        await media.evaluate((el) => {
+          const c = document.createElement("canvas");
+          const g = c.getContext("2d");
+          g.drawImage(el, 0, 0, 100, 100);
+          const left = g.getImageData(10, 20, 1, 1).data;
+          const right = g.getImageData(90, 20, 1, 1).data;
+          return left[2] > 200 && right[0] > 200;
+        }),
+      );
+    }
+    assert.equal(await page.locator(".slot").count(), 6);
+    const copies = page.locator('.slot[aria-label*="pose 2,"]');
+    assert.equal(await copies.count(), 2);
+    const crops = () =>
+      copies.evaluateAll((buttons) =>
+        buttons.map((b) => {
+          const canvas = document.querySelector(".sheet canvas");
+          const area = b.getBoundingClientRect(),
+            sheet = canvas.getBoundingClientRect();
+          const sample = document.createElement("canvas");
+          sample.width = sample.height = 160;
+          sample
+            .getContext("2d")
+            .drawImage(
+              canvas,
+              ((area.x + area.width / 2 - sheet.x) * canvas.width) /
+                sheet.width -
+                80,
+              ((area.y + area.height / 2 - sheet.y) * canvas.height) /
+                sheet.height -
+                80,
+              160,
+              160,
+              0,
+              0,
+              160,
+              160,
+            );
+          return sample.toDataURL();
+        }),
+      );
+    const before = await crops();
+    await copies.first().focus();
     await page.keyboard.press("=");
     await page.keyboard.press("ArrowRight");
-    assert.notEqual(first, await pixels());
-    await page.locator(".metadata").waitFor();
-    await click("Unduh semua (.zip)");
+    const after = await crops();
+    assert.notEqual(after[0], before[0]);
+    assert.equal(after[1], before[1]);
+    const edited = await page
+      .locator(".sheet canvas")
+      .evaluate((c) => c.toDataURL().split(",")[1]);
+    await click("Selesai");
+    assert.equal(await page.locator("button").count(), 2);
+    assert.equal(await page.locator(".reset").textContent(), "");
     const ready = page.waitForEvent("download");
-    await click("Unduh photobooth.zip");
+    await click("Unduh");
     const files = unzipSync(await readFile(await (await ready).path()));
     assert.deepEqual(Buffer.from(files["pose-2.png"]), bytes);
-    assert(files["strip.png"].length > 1000);
+    assert.equal(
+      Buffer.from(files["strip.png"]).equals(Buffer.from(edited, "base64")),
+      true,
+    );
+    assert.equal(Object.keys(files).length, 6);
     assert(Object.keys(files).some((name) => /^strip\.(mp4|webm)$/.test(name)));
     assert(
       Object.keys(files).some((name) => /^live-1\.(mp4|webm)$/.test(name)),
     );
+    page.once("dialog", (d) => d.dismiss());
+    await click("Sesi baru");
+    await page.waitForSelector(".final");
     page.once("dialog", (d) => d.accept());
     await click("Sesi baru");
     await page.waitForSelector(".stage canvas");

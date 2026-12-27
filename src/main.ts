@@ -3,6 +3,8 @@ import { shuffle, type Album } from "./geometry";
 import { frame } from "./frame";
 import {
   photo,
+  cameraRecorder,
+  cameraFrame,
   release,
   attach,
   wait,
@@ -31,10 +33,9 @@ const paths = {
   flip: "M3 11a9 9 0 0 1 16-5l2 3m0-6v6h-6M21 13A9 9 0 0 1 5 18l-2-3m0 6v-6h6",
   plus: "M4 12h16M12 4v16",
   arrow: "M3 12h18m-7-7 7 7-7 7",
-  shuffle:
-    "M3 6h3c6 0 6 12 12 12h3m-3-3 3 3-3 3M3 18h3q2 0 4-3m4-6q2-3 4-3h3m-3-3 3 3-3 3",
+  reset: "M3 11a9 9 0 1 1 2 7M3 4v7h7",
+  edit: "M4 16L16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4",
   save: "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
-  gallery: "M3 4h18v16H3ZM3 16l5-5 5 5 3-3 5 5M15 8h1",
 };
 function icon(key: keyof typeof paths) {
   return (
@@ -49,7 +50,6 @@ function button(label: string, action: () => void, style = "", title?: string) {
   b.className = style;
   b.onclick = action;
   if (title) {
-    b.title = title;
     b.setAttribute("aria-label", title);
   }
   return b;
@@ -137,20 +137,23 @@ function prepare(replace?: number) {
   let closed = false,
     busy = false,
     front = true,
+    mirror = true,
     request = 0,
     stream: MediaStream | undefined;
-  let retry = replace,
-    nextTimer = 0;
+  let retry = replace;
+  const nextTimers: number[] = [];
   const rejected = new Set<string>();
-  const candidates = () => formats().filter((type) => !rejected.has(type));
+  const candidates = () =>
+    mirror && !HTMLCanvasElement.prototype.captureStream
+      ? []
+      : formats().filter((type) => !rejected.has(type));
   const cam = document.createElement("video");
   cam.muted = true;
   cam.playsInline = true;
   cam.autoplay = true;
   const stage = el("div", "stage"),
     message = el("div", "message", "Membuka kamera…"),
-    counter = el("div", "counter"),
-    badge = el("span", "badge");
+    counter = el("div", "counter");
   counter.setAttribute("aria-live", "polite");
   const controls = el("section"),
     thumbs = el("div", "thumbs"),
@@ -178,7 +181,7 @@ function prepare(replace?: number) {
         return;
       }
       refresh();
-      if (replace !== undefined) result();
+      if (replace !== undefined) result("editor");
       else if (
         !poses.some(Boolean) ||
         confirm("Hapus semua pose dan kembali?")
@@ -189,12 +192,19 @@ function prepare(replace?: number) {
     },
     "link",
   );
-  stage.append(cam, message, counter, badge, flip);
+  stage.append(cam, message, counter, flip);
   controls.append(heading, thumbs, help, actions, back);
   root.append(stage, controls);
   function cancelNext() {
-    window.clearTimeout(nextTimer);
-    nextTimer = 0;
+    nextTimers.forEach((id) => window.clearTimeout(id));
+    nextTimers.length = 0;
+    counter.replaceChildren();
+    counter.classList.remove("change");
+  }
+  function countdown(n: number, change = false) {
+    counter.classList.toggle("change", change);
+    counter.replaceChildren(el("span", "digit", String(n)));
+    if (change) counter.prepend(el("span", "", "Ganti pose"));
   }
   function stop() {
     stream?.getTracks().forEach((t) => t.stop());
@@ -247,7 +257,6 @@ function prepare(replace?: number) {
     stage.querySelector("canvas")?.remove();
     refresh();
     message.textContent = "Membuka kamera…";
-    badge.textContent = "";
     try {
       const next = await navigator.mediaDevices.getUserMedia({
         video: {
@@ -261,6 +270,9 @@ function prepare(replace?: number) {
         next.getTracks().forEach((t) => t.stop());
         return;
       }
+      const facing = next.getVideoTracks()[0].getSettings().facingMode;
+      mirror = facing ? facing === "user" : front;
+      cam.classList.toggle("mirror", mirror);
       stream = next;
       cam.srcObject = next;
       await cam.play();
@@ -269,20 +281,17 @@ function prepare(replace?: number) {
         if (!cam.videoWidth) return;
         stage.querySelector("canvas")?.remove();
         const ratio = cam.videoWidth / cam.videoHeight;
-        stage.style.setProperty("--ratio", String(ratio));
         stage.append(layout.guide(ratio));
       }
       cam.onresize = guide;
       guide();
       message.textContent = "";
-      badge.textContent = candidates().length ? "● Live" : "Foto saja";
       next.getVideoTracks()[0].onended = () => {
         if (stream === next) {
           cancelNext();
           stop();
           stage.querySelector("canvas")?.remove();
           message.textContent = "Kamera terputus";
-          badge.textContent = "";
           if (!busy) refresh();
         }
       };
@@ -297,6 +306,7 @@ function prepare(replace?: number) {
   function set(i: number, p: Pose) {
     release(poses[i]);
     poses[i] = p;
+    layout.resetPose(order, i);
   }
   function pick(i: number) {
     cancelNext();
@@ -335,7 +345,8 @@ function prepare(replace?: number) {
         }
       }
       busy = false;
-      if (poses.every(Boolean) && !closed) result();
+      if (poses.every(Boolean) && !closed)
+        result(replace === undefined ? "result" : "editor");
       else refresh();
     };
     input.click();
@@ -343,23 +354,26 @@ function prepare(replace?: number) {
   async function capture() {
     let recorder: ReturnType<typeof record>;
     try {
+      const start = performance.now();
       for (let n = 5; n >= 1; n--) {
-        counter.textContent = String(n);
+        countdown(n);
+        const deadline = start + (6 - n) * 1000;
         if (n === 2) {
-          await wait(500);
-          if (stream) recorder = record(stream, candidates());
-          await wait(500);
-        } else await wait(1000);
+          await wait(deadline - 500 - performance.now());
+          if (stream)
+            recorder = cameraRecorder(cam, stream, mirror, candidates());
+        }
+        await wait(deadline - performance.now());
         if (!stream || closed || cam.readyState < 2) throw Error();
       }
-      const c = canvas(cam.videoWidth, cam.videoHeight);
-      c.getContext("2d")!.drawImage(cam, 0, 0);
+      const c = cameraFrame(cam, mirror).canvas;
       counter.textContent = "";
-      stage.animate([{ opacity: 0.25 }, { opacity: 1 }], { duration: 250 });
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+        stage.animate([{ opacity: 0.25 }, { opacity: 1 }], { duration: 250 });
       const image = blob(c, "image/jpeg")
         .then(photo)
         .catch(() => undefined);
-      badge.textContent = recorder ? "● Tahan pose" : "Foto saja";
+      if (recorder) heading.textContent = "Tahan pose";
       if (recorder) await wait(1500);
       const attempt = recorder;
       const clip = attempt?.finish();
@@ -370,7 +384,6 @@ function prepare(replace?: number) {
       if (data) await attach(p, data);
       if (!p.video && attempt) rejected.add(attempt.mimeType);
       if (!p.video) tell("Pose tersimpan sebagai foto saja");
-      badge.textContent = candidates().length ? "● Live" : "Foto saja";
       return p;
     } finally {
       void recorder?.finish();
@@ -392,25 +405,36 @@ function prepare(replace?: number) {
       set(i, p);
       retry = undefined;
       if (poses.every(Boolean)) {
-        result();
+        result(replace === undefined ? "result" : "editor");
         return;
       }
       busy = false;
       refresh();
       if (!stream) return;
       heading.textContent = "Pose " + (i + 1) + " tersimpan";
-      help.textContent = "Pose berikutnya dalam 3 detik";
+      help.textContent = "";
       actions.replaceChildren(
-        button("Ulang pose " + (i + 1), () => {
-          cancelNext();
-          retry = i;
-          refresh();
-          help.textContent = "Foto lama tetap tersimpan";
-        }),
+        button(
+          icon("reset"),
+          () => {
+            cancelNext();
+            retry = i;
+            refresh();
+            help.textContent = "Foto lama tetap tersimpan";
+          },
+          "reset",
+          "Ulang pose " + (i + 1),
+        ),
       );
-      nextTimer = window.setTimeout(() => {
-        if (!closed) void run();
-      }, 3000);
+      countdown(3, true);
+      nextTimers.push(
+        window.setTimeout(() => countdown(2, true), 1000),
+        window.setTimeout(() => countdown(1, true), 2000),
+        window.setTimeout(() => {
+          cancelNext();
+          if (!closed) void run();
+        }, 3000),
+      );
     } catch {
       if (!closed) {
         busy = false;
@@ -421,109 +445,72 @@ function prepare(replace?: number) {
   }
   openCamera();
 }
-function result() {
-  page("result");
+function result(mode: "result" | "editor" | "final") {
+  page(mode);
   const all = poses as Pose[];
-  const videos = all.flatMap((p) => (p.video ? [p.video] : []));
-  let live = !!videos.length,
-    animation = 0,
-    epoch = 0;
   const host = el("div", "sheet"),
     screen = canvas(album.width, album.height);
+  host.style.setProperty("--ratio", String(album.width / album.height));
+  screen.setAttribute("aria-label", "Dua strip " + album.name);
   host.append(screen);
-  const panel = el("section"),
-    tools = el("div", "actions");
-  const toggle = button("", () => {
-    live = !live;
-    play();
-  });
-  const random = button(icon("shuffle") + " Acak", () => {
-    order = shuffle(all.length, order);
-    edit();
-  });
-  if (videos.length) tools.append(toggle);
-  tools.append(random);
-  const save = button(
-    "",
-    () =>
-      job(save, async () => {
-        const file = live ? await movie() : await still();
-        return { file, name: "strip." + extension(file) };
-      }),
-    "primary",
-  );
-  const retry = el("div", "thumbs");
-  all.forEach((p, i) => {
-    const b = button("", () => prepare(i), "", "Ulang pose " + (i + 1));
-    const img = new Image();
-    img.src = p.image.src;
-    img.alt = "";
-    b.append(img, el("span", "", "Ulang " + (i + 1)));
-    retry.append(b);
-  });
-  const details = document.createElement("details");
-  details.append(el("summary", "", "Unduh file asli"));
-  const files = originals(all);
-  for (const [name, file] of Object.entries(files))
-    details.append(
-      button(icon("save") + name, () => download(file, name), "link"),
+  const panel = el("section");
+  const space = el("div", "space");
+  space.append(host);
+  root.append(space, panel);
+  const redraw = () => layout.draw(screen, all, order, false);
+  redraw();
+  if (mode === "result") {
+    panel.append(
+      button(icon("edit") + " Edit strip", () => result("editor"), "primary"),
     );
-  const zip = button("Unduh semua (.zip)", () =>
-    job(zip, async () => {
-      const contents = { ...files, "strip.png": await still() };
-      if (videos.length) {
-        try {
-          const video = await movie();
-          Object.assign(contents, {
-            ["strip." + extension(video)]: video,
-          });
-        } catch {
-          tell("Video strip gagal. ZIP berisi foto dan file asli.");
-        }
-      }
-      return { file: await archive(contents), name: "photobooth.zip" };
-    }),
-  );
+    return;
+  }
+  if (mode === "editor") {
+    layout.controls(host, all, order, redraw);
+    const retry = el("div", "thumbs");
+    all.forEach((p, i) => {
+      const b = button("", () => prepare(i), "", "Ulang pose " + (i + 1));
+      const img = new Image();
+      img.src = p.image.src;
+      img.alt = "";
+      const mark = el("span");
+      mark.innerHTML = icon("reset");
+      b.append(img, mark);
+      retry.append(b);
+    });
+    panel.append(el("p", "", "Geser foto, cubit atau gulir untuk zoom"), retry);
+    if (all.some((p) => p.photo instanceof File))
+      panel.append(
+        el("p", "metadata", "Foto asli dalam ZIP bisa memuat lokasi."),
+      );
+    panel.append(
+      button("Selesai " + icon("arrow"), () => result("final"), "primary"),
+    );
+    return;
+  }
+  const videos = all.flatMap((p) => (p.video ? [p.video] : []));
+  let animation = 0,
+    epoch = 0,
+    closed = false;
+  const zip = button(icon("save") + " Unduh", () => prepareZip(), "primary");
   const again = button(
-    "Sesi baru",
+    icon("reset"),
     () => {
       if (confirm("Hapus semua foto dan klip sesi ini?")) reset();
     },
-    "link",
+    "reset",
+    "Sesi baru",
   );
-  panel.append(
-    el("h1", "", "Hasilmu"),
-    tools,
-    el("p", "", "Geser foto, cubit atau gulir untuk zoom"),
-    save,
-    retry,
-    ...(all.some((p) => p.photo instanceof File)
-      ? [
-          el(
-            "p",
-            "metadata",
-            "Foto asli dari galeri, termasuk di ZIP, bisa memuat lokasi.",
-          ),
-        ]
-      : []),
-    zip,
-    details,
-    again,
-  );
-  root.append(host, panel);
-  function redraw() {
-    layout.draw(screen, all, order, live);
-  }
-  function edit() {
-    layout.controls(host, all, order, redraw);
-    redraw();
-  }
+  panel.append(zip, again);
   function pause() {
     epoch++;
     cancelAnimationFrame(animation);
     videos.forEach((v) => v.pause());
   }
-  cleanup = pause;
+  cleanup = () => {
+    closed = true;
+    pause();
+  };
   function ended() {
     return videos.some((v) => v.ended);
   }
@@ -535,10 +522,7 @@ function result() {
   }
   function play() {
     pause();
-    toggle.textContent = live ? "Lihat foto" : "Lihat live";
-    save.innerHTML = icon("save") + (live ? " Simpan live" : " Simpan foto");
-    redraw();
-    if (!live) return;
+    if (!videos.length || closed) return;
     const id = epoch;
     let due = 0;
     async function cycle() {
@@ -549,9 +533,8 @@ function result() {
         if (id === epoch) tick(performance.now());
       } catch {
         if (id !== epoch) return;
-        live = false;
-        play();
-        tell("Ketuk Lihat live untuk memutar");
+        pause();
+        redraw();
       }
     }
     function tick(now: number) {
@@ -562,7 +545,7 @@ function result() {
       }
       if (now >= due) {
         synchronize();
-        redraw();
+        layout.draw(screen, all, order, true);
         due += ((Math.floor(((now - due) * 30) / 1000) + 1) * 1000) / 30;
       }
       animation = requestAnimationFrame(tick);
@@ -585,7 +568,9 @@ function result() {
       const stream = c.captureStream(fps);
       try {
         for (const type of formats()) {
+          if (closed) throw Error();
           await rewind(videos);
+          if (closed) throw Error();
           layout.draw(c, all, order, true);
           const recorder = record(stream, [type], factor);
           if (!recorder) continue;
@@ -598,11 +583,15 @@ function result() {
             let next = 1000 / fps;
             while (!ended()) {
               await new Promise(requestAnimationFrame);
+              if (closed) throw Error();
               const elapsed = performance.now() - begin;
               if (elapsed >= 3500) break;
               if (elapsed < next) continue;
               synchronize();
               layout.draw(c, all, order, true);
+              screen
+                .getContext("2d")!
+                .drawImage(c, 0, 0, screen.width, screen.height);
               count++;
               next = ((Math.floor((elapsed * fps) / 1000) + 1) * 1000) / fps;
             }
@@ -620,53 +609,38 @@ function result() {
     }
     throw Error();
   }
-  async function job(
-    trigger: HTMLButtonElement,
-    fn: () => Promise<{ file: Blob; name: string }>,
-  ) {
-    root.inert = true;
+  // Build the ZIP ahead of the click, so downloads retain user activation on mobile.
+  async function prepareZip() {
     pause();
-    const label = trigger.innerHTML;
-    trigger.textContent = "Menyiapkan file…";
-    let output;
+    zip.disabled = true;
+    zip.textContent = "Menyiapkan ZIP…";
     try {
-      output = await fn();
+      const files = originals(all);
+      files["strip.png"] = await still();
+      if (videos.length && !closed) {
+        try {
+          const clip = await movie();
+          files["strip." + extension(clip)] = clip;
+        } catch {
+          if (!closed) tell("Video strip gagal. Foto dan klip tetap disimpan.");
+        }
+      }
+      if (closed) return;
+      play();
+      const data = await archive(files);
+      if (closed) return;
+      zip.onclick = () => download(data, "photobooth.zip");
+      zip.innerHTML = icon("save") + " Unduh";
     } catch {
-      tell("Ekspor gagal. Coba simpan foto atau file asli.");
+      if (closed) return;
+      play();
+      zip.textContent = "Coba lagi";
+      tell("ZIP gagal dibuat.");
     } finally {
-      root.inert = false;
-      trigger.innerHTML = label;
+      zip.disabled = false;
     }
-    if (!trigger.isConnected || poses !== all) return;
-    play();
-    trigger.focus({ preventScroll: true });
-    if (!output) return;
-    const { file, name } = output;
-    if (navigator.userActivation?.isActive) {
-      download(file, name);
-      return;
-    }
-    // A fresh user gesture is needed after a slow export on some browsers.
-    const dialog = document.createElement("dialog");
-    const close = () => dialog.close();
-    dialog.append(
-      el("p", "", "File siap disimpan"),
-      button(
-        "Unduh " + name,
-        () => {
-          download(file, name);
-          close();
-        },
-        "primary",
-      ),
-      button("Batal", close, "link"),
-    );
-    dialog.onclose = () => dialog.remove();
-    root.append(dialog);
-    dialog.showModal();
   }
-  edit();
-  play();
+  void prepareZip();
 }
 window.addEventListener("pagehide", () => {
   cleanup();

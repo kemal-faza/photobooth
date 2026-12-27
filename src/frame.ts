@@ -1,4 +1,4 @@
-import { clamp, scale, maskPath, type Album } from "./geometry";
+import { clamp, initial, scale, maskPath, type Album } from "./geometry";
 import { canvas, type Pose } from "./media";
 export async function frame(a: Album) {
   const mask = new Image(),
@@ -13,6 +13,13 @@ export async function frame(a: Album) {
     ...a.slots,
     ...a.slots.map((s) => ({ ...s, x: s.x + a.width / 2 })),
   ];
+  // The media is shared, but each position owns its own framing.
+  const views = slots.map(initial);
+  function resetPose(order: number[], pose: number) {
+    order.forEach((id, i) => {
+      if (id === pose) views[i] = initial();
+    });
+  }
   const inside = (x: number, y: number) =>
     pixels[4 * (Math.floor(y) * a.width + Math.floor(x))] > 127;
   function guide(ratio: number) {
@@ -49,7 +56,8 @@ export async function frame(a: Album) {
     const g = c.getContext("2d")!;
     g.setTransform(c.width / a.width, 0, 0, c.height / a.height, 0, 0);
     slots.forEach((s, i) => {
-      const { image, view, video } = poses[order[i]];
+      const { image, video } = poses[order[i]];
+      const view = views[i];
       const source = live && video && video.readyState >= 2 ? video : image;
       const ratio =
         source instanceof HTMLVideoElement
@@ -105,26 +113,27 @@ export async function frame(a: Album) {
       button.style.clipPath = "url(#slot-" + i + ")";
       button.setAttribute(
         "aria-label",
-        "Pose " +
+        (i < a.slots.length ? "Strip kiri, pose " : "Strip kanan, pose ") +
           (order[i] + 1) +
           ", geser dengan panah, zoom dengan plus atau minus",
       );
       const p = poses[order[i]];
       const pointers = new Map<number, PointerEvent>();
       function move(dx: number, dy: number, zoom: number) {
+        const view = views[i];
         const ratio = p.image.naturalWidth / p.image.naturalHeight;
-        const h = (scale(ratio, s, p.view.z) * host.clientWidth) / a.width;
-        p.view = clamp(
+        const h = (scale(ratio, s, view.z) * host.clientWidth) / a.width;
+        views[i] = clamp(
           {
-            x: p.view.x - dx / (h * ratio),
-            y: p.view.y - dy / h,
-            z: p.view.z * zoom,
+            x: view.x - dx / (h * ratio),
+            y: view.y - dy / h,
+            z: view.z * zoom,
           },
           ratio,
-          slots,
+          [s],
         );
         if (p.video?.videoHeight && p.video.videoWidth)
-          clamp(p.view, p.video.videoWidth / p.video.videoHeight, slots);
+          clamp(views[i], p.video.videoWidth / p.video.videoHeight, [s]);
         redraw();
       }
       function measure() {
@@ -182,5 +191,5 @@ export async function frame(a: Album) {
     if (shapes.parentElement !== host) host.append(shapes);
     host.append(...buttons);
   }
-  return { guide, draw, controls };
+  return { guide, draw, controls, resetPose };
 }

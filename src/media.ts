@@ -1,8 +1,6 @@
-import { initial, type View } from "./geometry.ts";
 export type Pose = {
   image: HTMLImageElement;
   photo: Blob;
-  view: View;
   clip?: Blob;
   video?: HTMLVideoElement;
 };
@@ -47,7 +45,7 @@ export async function photo(file: Blob): Promise<Pose> {
       image.src = URL.createObjectURL(await blob(c));
       await image.decode();
     }
-    return { image, photo: file, view: initial() };
+    return { image, photo: file };
   } catch (e) {
     URL.revokeObjectURL(image.src);
     throw e;
@@ -116,6 +114,60 @@ export function record(stream: MediaStream, types = formats(), factor = 1) {
     }
   }
 }
+// CSS mirrors the preview only. Flip source pixels once here, before any crop.
+export function cameraFrame(camera: HTMLVideoElement, mirror: boolean) {
+  const c = canvas(camera.videoWidth, camera.videoHeight);
+  const ctx = c.getContext("2d")!;
+  if (mirror) ctx.setTransform(-1, 0, 0, 1, c.width, 0);
+  const draw = () => ctx.drawImage(camera, 0, 0, c.width, c.height);
+  draw();
+  return { canvas: c, draw };
+}
+
+export function cameraRecorder(
+  camera: HTMLVideoElement,
+  stream: MediaStream,
+  mirror: boolean,
+  types: string[],
+) {
+  if (!mirror) return record(stream, types);
+  if (!types.length || !HTMLCanvasElement.prototype.captureStream) return;
+  const source = cameraFrame(camera, true);
+  let mirrored: MediaStream;
+  try {
+    mirrored = source.canvas.captureStream(30);
+  } catch {
+    return;
+  }
+  const stop = () => mirrored.getTracks().forEach((track) => track.stop());
+  const recorder = record(mirrored, types);
+  if (!recorder) {
+    stop();
+    return;
+  }
+  let animation = 0,
+    due = 0;
+  function tick(now: number) {
+    if (now >= due && camera.readyState >= 2) {
+      source.draw();
+      due += ((Math.floor(((now - due) * 30) / 1000) + 1) * 1000) / 30;
+    }
+    animation = requestAnimationFrame(tick);
+  }
+  animation = requestAnimationFrame(tick);
+  return {
+    mimeType: recorder.mimeType,
+    async finish() {
+      cancelAnimationFrame(animation);
+      try {
+        return await recorder.finish();
+      } finally {
+        stop();
+      }
+    },
+  };
+}
+
 export async function attach(p: Pose, clip: Blob) {
   const video = document.createElement("video");
   video.className = "clip";
