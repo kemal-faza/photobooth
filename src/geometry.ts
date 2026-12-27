@@ -38,3 +38,36 @@ export function clamp(view: View, ratio: number, slots: Slot[]) {
   }
   return view;
 }
+
+// Merge identical scanlines into rectangles, preserving holes and gaps.
+export function maskPath(s: Slot, inside: (x: number, y: number) => boolean) {
+  let path = "",
+    start = 0,
+    previous: number[] = [];
+  for (let y = 0; y <= s.h; y++) {
+    const row: number[] = [];
+    if (y < s.h)
+      for (let x = 0; x < s.w;) {
+        if (!inside(s.x + x, s.y + y)) {
+          x++;
+          continue;
+        }
+        const left = x++;
+        while (x < s.w && inside(s.x + x, s.y + y)) x++;
+        row.push(left, x);
+      }
+    if (
+      row.length === previous.length &&
+      row.every((v, i) => v === previous[i])
+    )
+      continue;
+    for (let i = 0; i < previous.length; i += 2) {
+      const l = previous[i],
+        r = previous[i + 1];
+      path += "M" + l + " " + start + "H" + r + "V" + y + "H" + l + "Z";
+    }
+    previous = row;
+    start = y;
+  }
+  return path;
+}

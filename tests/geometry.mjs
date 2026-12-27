@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { shuffle, clamp, scale } from "../src/geometry.ts";
+import { shuffle, clamp, scale, maskPath } from "../src/geometry.ts";
 test("dua strip lengkap, tidak sejajar dan berubah", () => {
   assert.throws(() => shuffle(1));
   for (let n = 2; n <= 20; n++) {
@@ -35,4 +35,13 @@ test("pusat aman di setiap rasio setelah acak", () => {
         }
         assert.deepEqual(clamp({ ...view }, ratio, slots.toReversed()), view);
       }
+});
+
+test("mask melewati baris kosong dan menjaga celah antarbidang", () => {
+  const rows = ["00000", "11001", "11001", "00000", "01110"];
+  const path = maskPath(
+    { x: 6, y: 2, w: 5, h: 5 },
+    (x, y) => rows[y - 2][x - 6] === "1",
+  );
+  assert.equal(path, "M0 1H2V3H0ZM4 1H5V3H4ZM1 4H4V5H1Z");
 });

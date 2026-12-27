@@ -1,4 +1,4 @@
-import { clamp, scale, type Album } from "./geometry";
+import { clamp, scale, maskPath, type Album } from "./geometry";
 import { canvas, type Pose } from "./media";
 export async function frame(a: Album) {
   const mask = new Image(),
@@ -72,7 +72,21 @@ export async function frame(a: Album) {
     });
     g.drawImage(overlay, 0, 0);
   }
-  // Only opaque areas of the mask intercept touch scrolling.
+  // Clip input to white mask pixels. A row can contain multiple separate runs.
+  const ns = "http://www.w3.org/2000/svg";
+  const shapes = document.createElementNS(ns, "svg");
+  shapes.setAttribute("aria-hidden", "true");
+  shapes.style.cssText = "position:absolute;width:0;height:0";
+  slots.forEach((s, i) => {
+    const clip = document.createElementNS(ns, "clipPath");
+    clip.id = "slot-" + i;
+    clip.setAttribute("clipPathUnits", "objectBoundingBox");
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("transform", "scale(" + 1 / s.w + " " + 1 / s.h + ")");
+    path.setAttribute("d", maskPath(s, inside));
+    clip.append(path);
+    shapes.append(clip);
+  });
   function controls(
     host: HTMLElement,
     poses: Pose[],
@@ -88,20 +102,7 @@ export async function frame(a: Album) {
         width: (s.w / a.width) * 100 + "%",
         height: (s.h / a.height) * 100 + "%",
       });
-      const points: string[] = [];
-      for (let y = 0; y < s.h; y++) {
-        let l = 0,
-          r = s.w - 1;
-        while (l < s.w && !inside(s.x + l, s.y + y)) l++;
-        while (r > l && !inside(s.x + r, s.y + y)) r--;
-        points.splice(
-          points.length / 2,
-          0,
-          (l / s.w) * 100 + "% " + (y / s.h) * 100 + "%",
-          ((r + 1) / s.w) * 100 + "% " + (y / s.h) * 100 + "%",
-        );
-      }
-      button.style.clipPath = "polygon(" + points.join(",") + ")";
+      button.style.clipPath = "url(#slot-" + i + ")";
       button.setAttribute(
         "aria-label",
         "Pose " +
@@ -122,6 +123,8 @@ export async function frame(a: Album) {
           ratio,
           slots,
         );
+        if (p.video?.videoHeight && p.video.videoWidth)
+          clamp(p.view, p.video.videoWidth / p.video.videoHeight, slots);
         redraw();
       }
       function measure() {
@@ -133,7 +136,12 @@ export async function frame(a: Album) {
         };
       }
       button.onpointerdown = (e) => {
-        button.setPointerCapture(e.pointerId);
+        if (pointers.size >= 2) return;
+        try {
+          button.setPointerCapture(e.pointerId);
+        } catch {
+          return;
+        }
         pointers.set(e.pointerId, e);
       };
       button.onpointermove = (e) => {
@@ -143,9 +151,12 @@ export async function frame(a: Album) {
         const next = measure();
         move(next.x - old.x, next.y - old.y, old.d ? next.d / old.d : 1);
       };
-      button.onlostpointercapture = (e) => {
-        pointers.delete(e.pointerId);
-      };
+      button.onpointerup =
+        button.onpointercancel =
+        button.onlostpointercapture =
+          (e) => {
+            pointers.delete(e.pointerId);
+          };
       button.onwheel = (e) => {
         e.preventDefault();
         move(0, 0, Math.exp(-e.deltaY * 0.002));
@@ -157,6 +168,7 @@ export async function frame(a: Album) {
           ArrowLeft: [-8, 0, 1],
           ArrowRight: [8, 0, 1],
           "+": [0, 0, 1.1],
+          "=": [0, 0, 1.1],
           "-": [0, 0, 1 / 1.1],
         };
         if (Object.hasOwn(keys, e.key)) {
@@ -167,6 +179,7 @@ export async function frame(a: Album) {
       return button;
     });
     host.querySelectorAll("button").forEach((b) => b.remove());
+    if (shapes.parentElement !== host) host.append(shapes);
     host.append(...buttons);
   }
   return { guide, draw, controls };

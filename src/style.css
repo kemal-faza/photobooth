@@ -316,3 +316,39 @@ summary {
     max-width: calc(48svh * var(--ratio, 1));
   }
 }
+.clip {
+  position: fixed;
+  inset: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+dialog {
+  border: 0;
+  background: #faf9f3;
+  color: inherit;
+  border-radius: 18px;
+  padding: 24px;
+}
+dialog::backdrop {
+  background: #102e3188;
+}
+dialog button {
+  margin: 12px auto 0;
+}
+.metadata {
+  font-size: 13px;
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .sheet {
+    width: min(100%, max(220px, 57svh));
+  }
+  .result {
+    flex-direction: row;
+    align-items: flex-start;
+  }
+  .result section {
+    width: min(48vw, 360px);
+  }
+}

@@ -1,4 +1,4 @@
-import { initial, type View } from "./geometry";
+import { initial, type View } from "./geometry.ts";
 export type Pose = {
   image: HTMLImageElement;
   photo: Blob;
@@ -8,6 +8,17 @@ export type Pose = {
 };
 export const wait = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
+async function withTimeout<T>(promise: Promise<T>, ms: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), ms);
+  });
+  try {
+    return await Promise.race([promise, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 export function canvas(w: number, h: number) {
   const c = document.createElement("canvas");
   c.width = w;
@@ -24,6 +35,18 @@ export async function photo(file: Blob): Promise<Pose> {
   image.src = URL.createObjectURL(file);
   try {
     await image.decode();
+    // Keep the original bytes, but limit the decoded working image on large imports.
+    const size = Math.max(image.naturalWidth, image.naturalHeight);
+    if (file instanceof File && size > 3200) {
+      const c = canvas(
+        Math.max(1, Math.round((image.naturalWidth * 3200) / size)),
+        Math.max(1, Math.round((image.naturalHeight * 3200) / size)),
+      );
+      c.getContext("2d")!.drawImage(image, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(image.src);
+      image.src = URL.createObjectURL(await blob(c));
+      await image.decode();
+    }
     return { image, photo: file, view: initial() };
   } catch (e) {
     URL.revokeObjectURL(image.src);
@@ -33,18 +56,21 @@ export async function photo(file: Blob): Promise<Pose> {
 export function release(p?: Pose) {
   if (!p) return;
   URL.revokeObjectURL(p.image.src);
-  if (p.video) {
-    p.video.pause();
-    URL.revokeObjectURL(p.video.src);
-    p.video.removeAttribute("src");
-    p.video.load();
-  }
+  if (p.video) detach(p.video);
+}
+function detach(video: HTMLVideoElement) {
+  video.pause();
+  video.onloadeddata = video.onerror = null;
+  URL.revokeObjectURL(video.src);
+  video.removeAttribute("src");
+  video.load();
+  video.remove();
 }
 export function formats() {
-  return typeof MediaRecorder === "undefined"
+  return typeof MediaRecorder === "undefined" || !MediaRecorder.isTypeSupported
     ? []
     : [
-        "video/mp4;codecs=avc1.42E028",
+        "video/mp4;codecs=avc1.42E02A",
         "video/mp4",
         "video/webm;codecs=vp8",
         "video/webm",
@@ -54,12 +80,12 @@ export function formats() {
           document.createElement("video").canPlayType(t),
       );
 }
-export function record(stream: MediaStream) {
-  for (const mimeType of formats()) {
+export function record(stream: MediaStream, types = formats(), factor = 1) {
+  for (const mimeType of types) {
     try {
       const rec = new MediaRecorder(stream, {
         mimeType,
-        videoBitsPerSecond: 9000000,
+        videoBitsPerSecond: Math.round(9000000 * factor * factor),
       });
       const chunks: Blob[] = [];
       const result = new Promise<Blob | undefined>((resolve) => {
@@ -75,11 +101,16 @@ export function record(stream: MediaStream) {
           );
       });
       rec.start();
-      return () => {
-        if (rec.state === "inactive") return Promise.resolve(undefined);
-        rec.stop();
-        return Promise.race([result, wait(4000).then(() => undefined)]);
+      const finish = async () => {
+        if (rec.state === "inactive") return undefined;
+        try {
+          rec.stop();
+        } catch {
+          return undefined;
+        }
+        return withTimeout(result, 4000);
       };
+      return { finish, mimeType };
     } catch {
       continue;
     }
@@ -87,6 +118,9 @@ export function record(stream: MediaStream) {
 }
 export async function attach(p: Pose, clip: Blob) {
   const video = document.createElement("video");
+  video.className = "clip";
+  video.setAttribute("muted", "");
+  video.setAttribute("playsinline", "");
   video.muted = true;
   video.playsInline = true;
   video.preload = "auto";
@@ -94,32 +128,107 @@ export async function attach(p: Pose, clip: Blob) {
     video.onloadeddata = () => resolve(true);
     video.onerror = () => resolve(false);
   });
+  document.body.append(video);
   video.src = URL.createObjectURL(clip);
-  if (await Promise.race([ready, wait(3000)])) {
+  video.load();
+  if (await withTimeout(ready, 3000)) {
     p.clip = clip;
     p.video = video;
-  } else URL.revokeObjectURL(video.src);
+  } else detach(video);
 }
 export function download(data: Blob, name: string) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(data);
   a.download = name;
+  document.body.append(a);
   a.click();
+  a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
+export function extension(file: Blob) {
+  const known: Record<string, string> = {
+    "image/jpeg": "jpeg",
+    "image/jpg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+    "image/heic": "heic",
+    "image/heif": "heif",
+    "image/avif": "avif",
+    "image/gif": "gif",
+    "image/bmp": "bmp",
+    "image/svg+xml": "svg",
+    "video/mp4": "mp4",
+    "video/webm": "webm",
+  };
+  const mime = file.type.split(";")[0];
+  if (Object.hasOwn(known, mime)) return known[mime];
+  const suffix =
+    file instanceof File
+      ? file.name.split(".").pop()?.toLowerCase()
+      : undefined;
+  return suffix && Object.values(known).includes(suffix) ? suffix : "img";
 }
 export function originals(poses: Pose[]) {
   const files: Record<string, Blob> = {};
   poses.forEach(({ photo, clip }, i) => {
-    const ext = photo.type.split("/")[1]?.replace(/[^a-z0-9]/gi, "") || "img";
+    const ext = extension(photo);
     files["pose-" + (i + 1) + "." + ext] = photo;
-    if (clip) files["live-" + (i + 1) + "." + clip.type.split("/")[1]] = clip;
+    if (clip) files["live-" + (i + 1) + "." + extension(clip)] = clip;
   });
   return files;
 }
 export async function archive(files: Record<string, Blob>) {
-  const { zipSync } = await import("fflate");
-  const data: Record<string, Uint8Array> = {};
-  for (const [name, file] of Object.entries(files))
-    data[name] = new Uint8Array(await file.arrayBuffer());
-  return new Blob([zipSync(data, { level: 0 })], { type: "application/zip" });
+  const { Zip, ZipPassThrough } = await import("fflate");
+  const chunks: Blob[] = [];
+  // Pass-through entries emit synchronously and avoid staging every input in RAM.
+  const zip = new Zip((err, data) => {
+    if (err) throw err;
+    chunks.push(new Blob([data]));
+  });
+  for (const [name, file] of Object.entries(files)) {
+    const entry = new ZipPassThrough(name);
+    zip.add(entry);
+    const step = 1024 * 1024;
+    for (let offset = 0; offset < file.size; offset += step) {
+      entry.push(
+        new Uint8Array(await file.slice(offset, offset + step).arrayBuffer()),
+      );
+    }
+    entry.push(new Uint8Array(), true);
+  }
+  zip.end();
+  return new Blob(chunks, { type: "application/zip" });
+}
+
+// Wait for decoded first frames before starting the shared playback clock.
+export async function rewind(videos: HTMLVideoElement[]) {
+  await Promise.all(
+    videos.map(
+      (v) =>
+        new Promise<void>((resolve, reject) => {
+          v.pause();
+          if (v.currentTime === 0 && !v.seeking && v.readyState >= 2) {
+            resolve();
+            return;
+          }
+          const timer = setTimeout(failed, 3000);
+          function done() {
+            clearTimeout(timer);
+            v.removeEventListener("seeked", ready);
+            v.removeEventListener("error", failed);
+          }
+          function ready() {
+            done();
+            resolve();
+          }
+          function failed() {
+            done();
+            reject(Error("Seek gagal"));
+          }
+          v.addEventListener("seeked", ready);
+          v.addEventListener("error", failed);
+          v.currentTime = 0;
+        }),
+    ),
+  );
 }
