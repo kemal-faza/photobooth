@@ -73,26 +73,31 @@ export async function encodeFallback(
   }
   throw last ?? Error("Encode gambar gagal");
 }
-// Ask the decoder to downscale large gallery photos instead of allocating a full bitmap.
+// Ask the decoder to downscale oriented gallery photos instead of allocating a full bitmap.
 export async function shrink(source: Blob, width: number, height: number) {
   if (typeof createImageBitmap !== "function") return;
   const factor = 3200 / Math.max(width, height);
-  const w = Math.max(1, Math.round(width * factor));
-  const h = Math.max(1, Math.round(height * factor));
+  const options: ImageBitmapOptions = {
+    resizeQuality: "high",
+    imageOrientation: "from-image",
+  };
+  // One resize side preserves aspect even if the decoder handles orientation differently.
+  if (width >= height)
+    options.resizeWidth = Math.max(1, Math.round(width * factor));
+  else options.resizeHeight = Math.max(1, Math.round(height * factor));
   let bitmap: ImageBitmap;
   try {
-    bitmap = await createImageBitmap(source, {
-      resizeWidth: w,
-      resizeHeight: h,
-      resizeQuality: "high",
-      imageOrientation: "from-image",
-    });
+    bitmap = await createImageBitmap(source, options);
   } catch {
     return;
   }
   try {
-    const copy = canvas(bitmap.width, bitmap.height);
-    copy.getContext("2d")!.drawImage(bitmap, 0, 0);
+    const longest = Math.max(bitmap.width, bitmap.height);
+    const fit = longest > 3200 ? 3200 / longest : 1;
+    const w = Math.max(1, Math.round(bitmap.width * fit));
+    const h = Math.max(1, Math.round(bitmap.height * fit));
+    const copy = canvas(w, h);
+    copy.getContext("2d")!.drawImage(bitmap, 0, 0, w, h);
     return copy;
   } finally {
     bitmap.close();

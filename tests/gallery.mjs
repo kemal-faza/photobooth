@@ -50,6 +50,44 @@ test("dimensi dibaca dari header JPEG, PNG, dan WebP sebelum decode", async () =
   webp.writeUIntLE(1800 - 1, 27, 3);
   assert.deepEqual(dimensions(webp), { width: 1200, height: 1800 });
 });
+function jpegWithExif(width, height, orientation) {
+  const tiff = Buffer.alloc(26);
+  tiff.write("II", 0, "ascii");
+  tiff.writeUInt16LE(42, 2);
+  tiff.writeUInt32LE(8, 4);
+  tiff.writeUInt16LE(1, 8);
+  tiff.writeUInt16LE(0x0112, 10);
+  tiff.writeUInt16LE(3, 12);
+  tiff.writeUInt32LE(1, 14);
+  tiff.writeUInt16LE(orientation, 18);
+  tiff.writeUInt32LE(0, 22);
+  const app1 = Buffer.concat([
+    Buffer.from([0xff, 0xe1, 0, 34]),
+    Buffer.from("Exif\0\0", "binary"),
+    tiff,
+  ]);
+  const sof = Buffer.alloc(20);
+  Buffer.from([0xff, 0xc0, 0, 17, 8]).copy(sof);
+  sof.writeUInt16BE(height, 5);
+  sof.writeUInt16BE(width, 7);
+  return Buffer.concat([Buffer.from([0xff, 0xd8]), app1, sof]);
+}
+test("imageSize menerapkan EXIF orientation 6/8 untuk JPEG potret", async () => {
+  for (const orientation of [6, 8]) {
+    const bytes = jpegWithExif(6000, 4000, orientation);
+    assert.deepEqual(dimensions(bytes), { width: 6000, height: 4000 });
+    const file = new File([bytes], "foto.jpg", { type: "image/jpeg" });
+    assert.deepEqual(await imageSize(file), { width: 4000, height: 6000 });
+  }
+  assert.deepEqual(
+    await imageSize(
+      new File([jpegWithExif(6000, 4000, 1)], "foto.jpg", {
+        type: "image/jpeg",
+      }),
+    ),
+    { width: 6000, height: 4000 },
+  );
+});
 test("JPEG melebihi batas ditolak dari header tanpa decode", async () => {
   const jpeg = (width, height) => {
     const b = Buffer.alloc(20);
@@ -80,12 +118,22 @@ test("ISOBMFF HEIC/AVIF memindai ispe di luar 1 MB dan menolak yang rusak", asyn
     payload.writeUInt32BE(height, 8);
     return box("ispe", payload);
   };
-  const meta = (width, height) =>
+  const irot = (angle) => box("irot", Buffer.from([angle]));
+  const meta = (width, height, rotation) =>
     box(
       "meta",
       Buffer.concat([
         Buffer.alloc(4),
-        box("iprp", box("ipco", ispe(width, height))),
+        box(
+          "iprp",
+          box(
+            "ipco",
+            Buffer.concat([
+              ispe(width, height),
+              ...(rotation === undefined ? [] : [irot(rotation)]),
+            ]),
+          ),
+        ),
       ]),
     );
   const ftyp = box(
@@ -99,6 +147,24 @@ test("ISOBMFF HEIC/AVIF memindai ispe di luar 1 MB dan menolak yang rusak", asyn
   );
   assert.equal(valid.type, "image/heic");
   assert.deepEqual(await imageSize(valid), { width: 4032, height: 3024 });
+  for (const rotation of [1, 3]) {
+    const rotated = await inspect(
+      new File(
+        [Buffer.concat([ftyp, meta(6000, 4000, rotation)])],
+        `rot-${rotation}.heic`,
+      ),
+    );
+    assert.deepEqual(await imageSize(rotated), {
+      width: 4000,
+      height: 6000,
+    });
+  }
+  assert.deepEqual(
+    await imageSize(
+      new File([Buffer.concat([ftyp, meta(6000, 4000, 0)])], "rot-0.heic"),
+    ),
+    { width: 6000, height: 4000 },
+  );
   await assert.rejects(
     inspect(
       new File([Buffer.concat([ftyp, free, meta(10000, 10000)])], "big.heic"),

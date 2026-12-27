@@ -1,11 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readdir, readFile, stat } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { maskPath, stripSlots } from "../src/geometry.ts";
 
 const ALBUMS_DIR = new URL("../src/albums/", import.meta.url);
+function imageMagick() {
+  for (const command of ["magick", "convert"])
+    try {
+      execFileSync(command, ["-version"], { stdio: "ignore" });
+      return command;
+    } catch {}
+}
+const magick = imageMagick();
 
 function paeth(a, b, c) {
   const p = a + b - c;
@@ -304,6 +313,38 @@ test("katalog album berisi Alkateri, Daniel Caesar, Dongker, dan FSTVLST dengan 
         true,
         `${slug}: pusat slot tidak putih di mask`,
       );
+    }
+    // Overlay WebP: lubang slot transparan dan tepi luar opaque.
+    if (overlayUrl.toString("ascii", 12, 16) === "VP8L")
+      assert.equal(
+        (overlayUrl[24] & 0x10) !== 0,
+        true,
+        `${slug}: overlay WebP harus menyimpan kanal alpha`,
+      );
+    if (magick) {
+      const alpha = execFileSync(
+        magick,
+        [
+          join(dir, "overlay.webp"),
+          "-alpha",
+          "extract",
+          "-depth",
+          "8",
+          "gray:-",
+        ],
+        { maxBuffer: cfg.width * cfg.height * 2 },
+      );
+      assert.equal(alpha.length, cfg.width * cfg.height, `${slug}: alpha`);
+      assert.equal(alpha[0], 255, `${slug}: sudut (0,0) overlay harus opaque`);
+      for (const s of allSlots) {
+        const cx = Math.floor(s.x + s.w / 2);
+        const cy = Math.floor(s.y + s.h / 2);
+        assert.equal(
+          alpha[cy * cfg.width + cx],
+          0,
+          `${slug}: pusat slot harus transparan di overlay.webp`,
+        );
+      }
     }
     const thumbStat = await stat(join(dir, "thumb.webp"));
     assert.ok(

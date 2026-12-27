@@ -45,13 +45,16 @@ export async function inspect(file: File) {
   let measured: Size | undefined;
   if (kind === "heic" || kind === "heif" || kind === "avif") {
     // Walk ISOBMFF boxes (not just the first MB) so every ispe is checked before decode.
-    const sizes = await findIspe(file);
-    if (!sizes.length)
+    const info = await findIso(file);
+    if (!info.sizes.length)
       throw new GalleryError(
         "Foto rusak atau formatnya belum didukung. Coba pakai JPG atau PNG.",
       );
-    for (const [width, height] of sizes) checkSize(width, height);
-    measured = largest(sizes.map(([width, height]) => ({ width, height })));
+    for (const [width, height] of info.sizes) checkSize(width, height);
+    measured = oriented(
+      largest(info.sizes.map(([width, height]) => ({ width, height }))),
+      info.irot,
+    );
   } else if (kind) {
     measured = await imageSize(file);
     if (measured) checkSize(measured.width, measured.height);
@@ -61,6 +64,10 @@ export async function inspect(file: File) {
   return copy;
 }
 const sizeCache = new WeakMap<Blob, Size>();
+function oriented(size: Size | undefined, rotation: number): Size | undefined {
+  if (!size) return;
+  return rotation % 2 === 1 ? { width: size.height, height: size.width } : size;
+}
 function largest(sizes: Size[]): Size | undefined {
   let best: Size | undefined;
   for (const size of sizes)
@@ -107,6 +114,82 @@ function jpegSize(bytes: Uint8Array): Size | undefined {
     }
     i += 2 + length;
   }
+}
+function exifOrientation(bytes: Uint8Array): number {
+  let i = 2;
+  while (i + 3 < bytes.length) {
+    if (bytes[i] !== 0xff) {
+      i++;
+      continue;
+    }
+    const marker = bytes[i + 1];
+    if (marker === 0xff) {
+      i++;
+      continue;
+    }
+    if (marker === 0xd9 || marker === 0xda) break;
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      i += 2;
+      continue;
+    }
+    const length = (bytes[i + 2] << 8) | bytes[i + 3];
+    if (length < 2) break;
+    const payload = i + 4;
+    const end = Math.min(i + 2 + length, bytes.length);
+    if (
+      marker === 0xe1 &&
+      payload + 6 <= end &&
+      bytes[payload] === 0x45 &&
+      bytes[payload + 1] === 0x78 &&
+      bytes[payload + 2] === 0x69 &&
+      bytes[payload + 3] === 0x66 &&
+      bytes[payload + 4] === 0 &&
+      bytes[payload + 5] === 0
+    ) {
+      const value = tiffOrientation(bytes, payload + 6, end);
+      if (value > 0) return value;
+    }
+    i += 2 + length;
+  }
+  return 1;
+}
+function tiffOrientation(
+  bytes: Uint8Array,
+  start: number,
+  end: number,
+): number {
+  if (start + 8 > end) return 0;
+  const little =
+    bytes[start] === 0x49 && bytes[start + 1] === 0x49
+      ? true
+      : bytes[start] === 0x4d && bytes[start + 1] === 0x4d
+        ? false
+        : undefined;
+  if (little === undefined) return 0;
+  const view = new DataView(
+    bytes.buffer,
+    bytes.byteOffset + start,
+    end - start,
+  );
+  if (view.getUint16(2, little) !== 42) return 0;
+  const ifd = view.getUint32(4, little);
+  if (ifd + 2 > view.byteLength) return 0;
+  const count = view.getUint16(ifd, little);
+  for (let n = 0; n < count; n++) {
+    const entry = ifd + 2 + n * 12;
+    if (entry + 12 > view.byteLength) break;
+    if (view.getUint16(entry, little) !== 0x0112) continue;
+    const type = view.getUint16(entry + 2, little);
+    if (view.getUint32(entry + 4, little) !== 1) return 0;
+    const value =
+      type === 3
+        ? view.getUint16(entry + 8, little)
+        : type === 4
+          ? view.getUint32(entry + 8, little)
+          : 0;
+    return value >= 1 && value <= 8 ? value : 0;
+  }
+  return 0;
 }
 function webpSize(bytes: Uint8Array, view: DataView): Size | undefined {
   if (bytes.length < 16) return;
@@ -173,17 +256,23 @@ export async function imageSize(source: Blob) {
   const kind = identify(head);
   if (!kind) return;
   if (kind === "heic" || kind === "heif" || kind === "avif") {
-    const sizes = await findIspe(source);
-    return largest(sizes.map(([width, height]) => ({ width, height })));
+    const info = await findIso(source);
+    return oriented(
+      largest(info.sizes.map(([width, height]) => ({ width, height }))),
+      info.irot,
+    );
   }
   if (kind === "jpeg") {
-    // SOF can follow large EXIF/ICC segments, so inspect up to a bounded prefix.
+    // SOF and EXIF can follow large ICC segments, so inspect up to a bounded prefix.
     const limit = Math.min(source.size, 1024 * 1024);
     const bytes =
       limit > head.length
         ? new Uint8Array(await source.slice(0, limit).arrayBuffer())
         : head;
-    return dimensions(bytes, "jpeg");
+    const size = dimensions(bytes, "jpeg");
+    if (!size) return;
+    const orientation = exifOrientation(bytes);
+    return orientation >= 5 ? { width: size.height, height: size.width } : size;
   }
   return dimensions(head, kind);
 }
@@ -205,8 +294,10 @@ function boxSize(view: DataView) {
   }
   return { type, size, header: 8 };
 }
-async function findIspe(file: Blob): Promise<[number, number][]> {
-  const found: [number, number][] = [];
+type IsoInfo = { sizes: [number, number][]; irot: number };
+async function findIso(file: Blob): Promise<IsoInfo> {
+  const sizes: [number, number][] = [];
+  const rotations: number[] = [];
   async function walk(start: number, end: number, depth: number) {
     if (depth > 8) return;
     let offset = start;
@@ -222,14 +313,17 @@ async function findIspe(file: Blob): Promise<[number, number][]> {
       if (offset + size > end) size = end - offset;
       const payload = offset + box.header;
       const boxEnd = offset + size;
-      if (box.type === "ispe") {
-        if (boxEnd - payload >= 12) {
-          const data = new Uint8Array(
-            await file.slice(payload, payload + 12).arrayBuffer(),
-          );
-          const view = new DataView(data.buffer);
-          found.push([view.getUint32(4), view.getUint32(8)]);
-        }
+      if (box.type === "ispe" && boxEnd - payload >= 12) {
+        const data = new Uint8Array(
+          await file.slice(payload, payload + 12).arrayBuffer(),
+        );
+        const view = new DataView(data.buffer);
+        sizes.push([view.getUint32(4), view.getUint32(8)]);
+      } else if (box.type === "irot" && boxEnd - payload >= 1) {
+        const data = new Uint8Array(
+          await file.slice(payload, payload + 1).arrayBuffer(),
+        );
+        rotations.push(data[0] & 3);
       } else if (box.type === "meta") {
         await walk(payload + 4, boxEnd, depth + 1);
       } else if (box.type === "iprp" || box.type === "ipco") {
@@ -239,7 +333,7 @@ async function findIspe(file: Blob): Promise<[number, number][]> {
     }
   }
   await walk(0, file.size, 0);
-  return found;
+  return { sizes, irot: rotations.find((value) => value !== 0) ?? 0 };
 }
 export async function decodeFallback(source: Blob) {
   let worker: Worker;
