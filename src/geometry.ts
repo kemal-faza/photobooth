@@ -5,11 +5,21 @@ export type Album = {
   width: number;
   height: number;
   slots: Slot[];
+  rightSlots?: Slot[];
   mask: string;
   overlay: string;
   preview: string;
   thumb?: string;
 };
+export function stripSlots(
+  a: Pick<Album, "width" | "slots" | "rightSlots">,
+): Slot[] {
+  if (a.rightSlots && a.rightSlots.length !== a.slots.length)
+    throw Error("Jumlah slot strip kanan harus sama dengan strip kiri");
+  const right =
+    a.rightSlots ?? a.slots.map((s) => ({ ...s, x: s.x + a.width / 2 }));
+  return [...a.slots, ...right];
+}
 export type View = { x: number; y: number; z: number };
 export const initial = (): View => ({ x: 0.5, y: 0.5, z: 1 });
 export function shuffle(n: number, previous: number[] = []) {

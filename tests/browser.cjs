@@ -519,14 +519,33 @@ async function check() {
         const g = c.getContext("2d");
         const top = Array.from(g.getImageData(300, 20, 1, 1).data);
         const bot = Array.from(g.getImageData(300, 1785, 1, 1).data);
-        return { top, bot, w: c.width, h: c.height };
+        const rightTop = Array.from(g.getImageData(900, 20, 1, 1).data);
+        const rightBot = Array.from(g.getImageData(900, 1785, 1, 1).data);
+        return { top, bot, rightTop, rightBot, w: c.width, h: c.height };
       });
     const dcPx = await sampleTopPixel();
     assert.equal(dcPx.w, 1200);
     assert.equal(dcPx.h, 1800);
-    // Daniel Caesar: langit kobalt biru di atas (B dominan > 140), gelap di dasar bawah (RGB < 50)
-    assert(dcPx.top[2] > 140 && dcPx.top[2] > dcPx.top[0] + 60);
-    assert(dcPx.bot[0] < 50 && dcPx.bot[1] < 50 && dcPx.bot[2] < 60);
+    // Daniel Caesar v2 (inverted dual-strip): kiri terang di atas & kobalt gelap di bawah; kanan sebaliknya
+    assert(dcPx.top[0] > 185 && dcPx.top[1] > 195 && dcPx.top[2] > 215);
+    assert(
+      dcPx.bot[0] < 60 && dcPx.bot[2] > 50 && dcPx.bot[2] > dcPx.bot[0] + 35,
+    );
+    assert(
+      dcPx.rightTop[0] < 60 &&
+        dcPx.rightTop[2] > 50 &&
+        dcPx.rightTop[2] > dcPx.rightTop[0] + 35,
+    );
+    assert(
+      dcPx.rightBot[0] > 185 &&
+        dcPx.rightBot[1] > 195 &&
+        dcPx.rightBot[2] > 215,
+    );
+    // Verifikasi posisi slot staggered: slot pertama strip kiri jauh lebih rendah daripada strip kanan
+    const slotTops = await dcPage
+      .locator(".slot")
+      .evaluateAll((els) => els.map((e) => parseFloat(e.style.top)));
+    assert(slotTops[0] > slotTops[3] + 15);
 
     // Uji ganti frame di Edit Strip tanpa menghapus pose, lalu kembali ke Daniel Caesar
     await dcPage.getByRole("radio", { name: "Alkateri" }).click();

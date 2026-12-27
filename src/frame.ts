@@ -1,4 +1,11 @@
-import { clamp, initial, scale, maskPath, type Album } from "./geometry";
+import {
+  clamp,
+  initial,
+  scale,
+  maskPath,
+  stripSlots,
+  type Album,
+} from "./geometry";
 import { canvas, releaseCanvas, type Pose } from "./media";
 export async function frame(a: Album) {
   const mask = new Image(),
@@ -11,10 +18,7 @@ export async function frame(a: Album) {
   ctx.drawImage(mask, 0, 0);
   const pixels = ctx.getImageData(0, 0, a.width, a.height).data;
   releaseCanvas(maskCanvas);
-  const slots = [
-    ...a.slots,
-    ...a.slots.map((s) => ({ ...s, x: s.x + a.width / 2 })),
-  ];
+  const slots = stripSlots(a);
   // The media is shared, but each position owns its own framing.
   const views = slots.map(initial);
   function resetPose(order: number[], pose: number) {

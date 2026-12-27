@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { shuffle, clamp, scale, maskPath } from "../src/geometry.ts";
+import {
+  shuffle,
+  clamp,
+  scale,
+  maskPath,
+  stripSlots,
+} from "../src/geometry.ts";
 test("dua strip lengkap, tidak sejajar dan berubah", () => {
   assert.throws(() => shuffle(1));
   for (let n = 2; n <= 20; n++) {
@@ -44,4 +50,30 @@ test("mask melewati baris kosong dan menjaga celah antarbidang", () => {
     (x, y) => rows[y - 2][x - 6] === "1",
   );
   assert.equal(path, "M0 1H2V3H0ZM4 1H5V3H4ZM1 4H4V5H1Z");
+});
+
+test("stripSlots mendukung strip simetris dan staggered asimetris", () => {
+  const left = [
+    { x: 44, y: 452, w: 512, h: 400 },
+    { x: 44, y: 888, w: 512, h: 400 },
+  ];
+  const sym = stripSlots({ width: 1200, slots: left });
+  assert.deepEqual(sym, [
+    left[0],
+    left[1],
+    { x: 644, y: 452, w: 512, h: 400 },
+    { x: 644, y: 888, w: 512, h: 400 },
+  ]);
+
+  const right = [
+    { x: 644, y: 76, w: 512, h: 400 },
+    { x: 644, y: 512, w: 512, h: 400 },
+  ];
+  assert.deepEqual(
+    stripSlots({ width: 1200, slots: left, rightSlots: right }),
+    [...left, ...right],
+  );
+  assert.throws(() =>
+    stripSlots({ width: 1200, slots: left, rightSlots: [right[0]] }),
+  );
 });

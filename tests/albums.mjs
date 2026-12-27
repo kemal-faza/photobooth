@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
-import { maskPath } from "../src/geometry.ts";
+import { maskPath, stripSlots } from "../src/geometry.ts";
 
 const ALBUMS_DIR = new URL("../src/albums/", import.meta.url);
 
@@ -114,15 +114,11 @@ function decodePng(buf) {
   return { width, height, rgba };
 }
 
-async function parseAlbumConfig(dir) {
-  const src = await readFile(join(dir, "index.ts"), "utf8");
-  const name = src.match(/name:\s*"([^"]+)"/)?.[1];
-  const accent = src.match(/accent:\s*"(#[0-9a-fA-F]{6})"/)?.[1];
-  const width = Number(src.match(/width:\s*(\d+)/)?.[1]);
-  const height = Number(src.match(/height:\s*(\d+)/)?.[1]);
-  const slotsBlock = src.match(/slots:\s*\[([\s\S]*?)\]/)?.[1] ?? "";
-  const slots = [
-    ...slotsBlock.matchAll(
+function parseSlotsList(src, field) {
+  const block = src.match(new RegExp(`${field}:\\s*\\[([\\s\\S]*?)\\]`))?.[1];
+  if (!block) return undefined;
+  return [
+    ...block.matchAll(
       /\{\s*x:\s*(\d+),\s*y:\s*(\d+),\s*w:\s*(\d+),\s*h:\s*(\d+)\s*\}/g,
     ),
   ].map((m) => ({
@@ -131,7 +127,17 @@ async function parseAlbumConfig(dir) {
     w: Number(m[3]),
     h: Number(m[4]),
   }));
-  return { name, accent, width, height, slots };
+}
+
+async function parseAlbumConfig(dir) {
+  const src = await readFile(join(dir, "index.ts"), "utf8");
+  const name = src.match(/name:\s*"([^"]+)"/)?.[1];
+  const accent = src.match(/accent:\s*"(#[0-9a-fA-F]{6})"/)?.[1];
+  const width = Number(src.match(/width:\s*(\d+)/)?.[1]);
+  const height = Number(src.match(/height:\s*(\d+)/)?.[1]);
+  const slots = parseSlotsList(src, "slots") ?? [];
+  const rightSlots = parseSlotsList(src, "rightSlots");
+  return { name, accent, width, height, slots, rightSlots };
 }
 
 test("katalog album berisi Alkateri dan Daniel Caesar dengan geometri serta aset valid", async () => {
@@ -154,30 +160,37 @@ test("katalog album berisi Alkateri dan Daniel Caesar dengan geometri serta aset
     assert.ok(cfg.slots.length >= 2, `${slug}: minimal dua slot`);
 
     const half = cfg.width / 2;
-    for (const [i, s] of cfg.slots.entries()) {
-      assert.ok(
-        s.x >= 0 && s.w > 0 && s.x + s.w <= half,
-        `${slug} slot ${i} keluar strip kiri`,
-      );
-      assert.ok(
-        s.y >= 0 && s.h > 0 && s.y + s.h <= cfg.height,
-        `${slug} slot ${i} keluar tinggi kanvas`,
-      );
-      for (let j = i + 1; j < cfg.slots.length; j++) {
-        const o = cfg.slots[j];
-        const ovX = Math.max(
-          0,
-          Math.min(s.x + s.w, o.x + o.w) - Math.max(s.x, o.x),
+    const allSlots = stripSlots(cfg);
+    const rightSlots = allSlots.slice(cfg.slots.length);
+    for (const [label, list, minX, maxX] of [
+      ["kiri", cfg.slots, 0, half],
+      ["kanan", rightSlots, half, cfg.width],
+    ]) {
+      for (const [i, s] of list.entries()) {
+        assert.ok(
+          s.x >= minX && s.w > 0 && s.x + s.w <= maxX,
+          `${slug} slot ${label} ${i} keluar strip ${label}`,
         );
-        const ovY = Math.max(
-          0,
-          Math.min(s.y + s.h, o.y + o.h) - Math.max(s.y, o.y),
+        assert.ok(
+          s.y >= 0 && s.h > 0 && s.y + s.h <= cfg.height,
+          `${slug} slot ${label} ${i} keluar tinggi kanvas`,
         );
-        assert.equal(
-          ovX * ovY,
-          0,
-          `${slug}: slot ${i} dan ${j} tumpang tindih`,
-        );
+        for (let j = i + 1; j < list.length; j++) {
+          const o = list[j];
+          const ovX = Math.max(
+            0,
+            Math.min(s.x + s.w, o.x + o.w) - Math.max(s.x, o.x),
+          );
+          const ovY = Math.max(
+            0,
+            Math.min(s.y + s.h, o.y + o.h) - Math.max(s.y, o.y),
+          );
+          assert.equal(
+            ovX * ovY,
+            0,
+            `${slug}: slot ${label} ${i} dan ${j} tumpang tindih`,
+          );
+        }
       }
     }
 
@@ -195,38 +208,58 @@ test("katalog album berisi Alkateri dan Daniel Caesar dengan geometri serta aset
       assert.equal(png.height, cfg.height, `${slug}/${label} height`);
     }
 
-    // Mask strip kiri dan kanan harus identik (+width/2) dan semua piksel putih ada di dalam slots
+    // Semua piksel putih mask berada di dalam daftar slots strip masing-masing
     const insideMask = (x, y) => maskPng.rgba[(y * cfg.width + x) * 4] > 127;
-    const inAnyLeftSlot = (x, y) =>
-      cfg.slots.some(
-        (s) => x >= s.x && x < s.x + s.w && y >= s.y && y < s.y + s.h,
-      );
-    let whiteCount = 0;
+    const inSlots = (list, x, y) =>
+      list.some((s) => x >= s.x && x < s.x + s.w && y >= s.y && y < s.y + s.h);
+    let leftWhite = 0,
+      rightWhite = 0;
     for (let y = 0; y < cfg.height; y++) {
       for (let x = 0; x < half; x++) {
         const left = insideMask(x, y);
         const right = insideMask(x + half, y);
-        assert.equal(
-          left,
-          right,
-          `${slug}: mask tidak simetris di (${x},${y})`,
-        );
+        if (!cfg.rightSlots) {
+          assert.equal(
+            left,
+            right,
+            `${slug}: mask tidak simetris di (${x},${y})`,
+          );
+        }
         if (left) {
-          whiteCount++;
+          leftWhite++;
           assert.ok(
-            inAnyLeftSlot(x, y),
-            `${slug}: piksel mask di (${x},${y}) berada di luar daftar slots`,
+            inSlots(cfg.slots, x, y),
+            `${slug}: piksel mask kiri di (${x},${y}) berada di luar daftar slots`,
+          );
+        }
+        if (right) {
+          rightWhite++;
+          assert.ok(
+            inSlots(rightSlots, x + half, y),
+            `${slug}: piksel mask kanan di (${x + half},${y}) berada di luar daftar rightSlots`,
           );
         }
       }
     }
-    assert.ok(whiteCount > 0, `${slug}: mask kosong`);
+    assert.ok(leftWhite > 0 && rightWhite > 0, `${slug}: mask kosong`);
+
+    // Untuk layout staggered (rightSlots), pastikan bentuk lokal tiap pasangan slot kiri/kanan identik
+    if (cfg.rightSlots) {
+      for (let i = 0; i < cfg.slots.length; i++) {
+        const l = cfg.slots[i],
+          r = rightSlots[i];
+        assert.equal(l.w, r.w, `${slug}: lebar slot ${i} kiri vs kanan beda`);
+        assert.equal(l.h, r.h, `${slug}: tinggi slot ${i} kiri vs kanan beda`);
+        assert.equal(
+          maskPath(l, insideMask),
+          maskPath(r, insideMask),
+          `${slug}: bentuk mask slot ${i} kiri vs kanan beda`,
+        );
+      }
+    }
 
     // Setiap slot menghasilkan maskPath valid & lubang overlay transparan di pusat slot
-    for (const s of [
-      ...cfg.slots,
-      ...cfg.slots.map((slot) => ({ ...slot, x: slot.x + half })),
-    ]) {
+    for (const s of allSlots) {
       const d = maskPath(s, insideMask);
       assert.ok(d.length > 0, `${slug}: maskPath kosong`);
       const cx = Math.floor(s.x + s.w / 2);
