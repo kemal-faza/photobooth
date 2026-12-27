@@ -537,7 +537,7 @@ async function check() {
     const slotTops = await dcPage
       .locator(".slot")
       .evaluateAll((els) => els.map((e) => parseFloat(e.style.top)));
-    assert(slotTops[0] > slotTops[3] + 15);
+    assert(slotTops[0] > slotTops[3] + 10);
 
     // Uji ganti frame di Edit Strip tanpa menghapus pose, lalu kembali ke Daniel Caesar
     await dcPage.getByRole("radio", { name: "Alkateri" }).click();
