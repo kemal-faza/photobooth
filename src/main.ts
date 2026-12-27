@@ -1,3 +1,12 @@
+import {
+  ArrowRight02Icon,
+  Camera01Icon,
+  Download01Icon,
+  PlusSignIcon,
+  RotateCcwIcon,
+  SwitchCameraIcon,
+  ZapIcon,
+} from "@hugeicons/core-free-icons";
 import { flashControl } from "./flash";
 import { GalleryError } from "./limits";
 import "./style.css";
@@ -37,22 +46,24 @@ const albums = Object.entries(
   .map(([, entry]) => entry);
 const root = document.querySelector("main")!;
 const notice = document.querySelector<HTMLElement>("#notice")!;
-const paths = {
-  bolt: "M14 2 4 14h7l-1 8 10-13h-7z",
-  camera: "M3 7h4l2-3h6l2 3h4v13H3Z M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
-  flip: "M3 11a9 9 0 0 1 16-5l2 3m0-6v6h-6M21 13A9 9 0 0 1 5 18l-2-3m0 6v-6h6",
-  plus: "M4 12h16M12 4v16",
-  arrow: "M3 12h18m-7-7 7 7-7 7",
-  reset: "M3 11a9 9 0 1 1 2 7M3 4v7h7",
-  save: "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
+const icons = {
+  camera: Camera01Icon,
+  flip: SwitchCameraIcon,
+  bolt: ZapIcon,
+  plus: PlusSignIcon,
+  arrow: ArrowRight02Icon,
+  reset: RotateCcwIcon,
+  save: Download01Icon,
 };
-function icon(key: keyof typeof paths) {
+function icon(key: keyof typeof icons) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("viewBox", "0 0 24 24");
-  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  path.setAttribute("d", paths[key]);
-  svg.append(path);
+  for (const [tag, attrs] of icons[key]) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    node.setAttribute("d", String(attrs.d));
+    svg.append(node);
+  }
   return svg;
 }
 function content(...parts: (string | Node)[]) {
