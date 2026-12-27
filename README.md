@@ -16,7 +16,7 @@ Untuk uji integrasi dengan Chrome dan Playwright yang sudah terpasang global, ja
 
 Foto galeri dengan sisi lebih dari 3200 piksel memakai salinan kerja yang diperkecil di editor dan strip, dan berkas asli galeri tidak dimasukkan ke ZIP. Kamera depan mencerminkan preview, foto dan klip secara horizontal. Kamera belakang dan gambar galeri mempertahankan orientasi. Bila browser tidak melaporkan arah kamera, aplikasi mengikuti arah yang dipilih.
 
-Setelah semua pose terisi, pilih **Edit strip**. Setiap slot punya posisi dan zoom sendiri. Ikon ulang di editor mengganti satu pose sumber dan mengatur ulang dua crop pose itu. **Selesai** memulai pemutaran dan menyiapkan ZIP di perangkat. Saat siap, **Unduh** langsung menyimpan seluruh hasil dalam satu ZIP.
+Setelah semua pose terisi, pilih **Edit strip**. Setiap slot punya posisi dan zoom sendiri. Ketuk slot atau thumbnail **Pose 1–3** lalu pilih **Take ulang Pose N** untuk mengambil ulang 1 pose saja (mengganti kedua slot kiri & kanan pose tersebut dan menjaga pose serta crop lainnya tetap utuh, dengan tombol **Batal** untuk kembali tanpa mengubah pose lama). **Selesai** menyiapkan ZIP di perangkat (dengan batas waktu tegas dan fallback ke ZIP foto + klip kamera bila perekaman video strip tidak didukung di perangkat) lalu memutar strip live. Saat siap, **Unduh** langsung memicu unduhan ZIP secara sinkron tanpa memutus _user gesture_ atau mencabut Object URL sebelum sesi ditutup.
 
 - Tolak kamera dan isi dari galeri. Pastikan foto langsung terbuka setelah semua pose terisi.
 - Izinkan kamera, isi satu foto dari galeri dan ambil sisanya. Periksa countdown 5 detik, jeda Ganti pose 3 detik dan tombol ulang di jeda serta editor. Pastikan kamera berhenti saat hasil terbuka.

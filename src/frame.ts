@@ -1,14 +1,16 @@
 import { clamp, initial, scale, maskPath, type Album } from "./geometry";
-import { canvas, type Pose } from "./media";
+import { canvas, releaseCanvas, type Pose } from "./media";
 export async function frame(a: Album) {
   const mask = new Image(),
     overlay = new Image();
   mask.src = a.mask;
   overlay.src = a.overlay;
   await Promise.all([mask.decode(), overlay.decode()]);
-  const ctx = canvas(a.width, a.height).getContext("2d")!;
+  const maskCanvas = canvas(a.width, a.height);
+  const ctx = maskCanvas.getContext("2d")!;
   ctx.drawImage(mask, 0, 0);
   const pixels = ctx.getImageData(0, 0, a.width, a.height).data;
+  releaseCanvas(maskCanvas);
   const slots = [
     ...a.slots,
     ...a.slots.map((s) => ({ ...s, x: s.x + a.width / 2 })),
@@ -100,10 +102,12 @@ export async function frame(a: Album) {
     poses: Pose[],
     order: number[],
     redraw: () => void,
+    onSelect?: (pose: number) => void,
   ) {
     const buttons = slots.map((s, i) => {
       const button = document.createElement("button");
       button.className = "slot";
+      button.dataset.pose = String(order[i]);
       Object.assign(button.style, {
         left: (s.x / a.width) * 100 + "%",
         top: (s.y / a.height) * 100 + "%",
@@ -144,7 +148,9 @@ export async function frame(a: Album) {
           d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
         };
       }
+      button.onfocus = () => onSelect?.(order[i]);
       button.onpointerdown = (e) => {
+        onSelect?.(order[i]);
         if (pointers.size >= 2) return;
         try {
           button.setPointerCapture(e.pointerId);

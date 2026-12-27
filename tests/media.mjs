@@ -1,7 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { unzipSync } from "fflate";
-import { formats, record, originals, archive } from "../src/media.ts";
+import {
+  formats,
+  record,
+  originals,
+  archive,
+  rewind,
+  playVideos,
+  download,
+  revokeAllDownloads,
+  even,
+} from "../src/media.ts";
 
 test("nama file aman dan ZIP mempertahankan isi asli lintas potongan", async () => {
   const bytes = new Uint8Array(1048599).fill(31);
@@ -127,7 +137,6 @@ test("tanpa perekam, stop gagal dan error asinkron memakai fallback foto", async
 });
 
 test("semua klip selesai seek sebelum siap diputar", async () => {
-  const { rewind } = await import("../src/media.ts");
   class Clip extends EventTarget {
     currentTime = 1;
     pause() {
@@ -146,4 +155,112 @@ test("semua klip selesai seek sebelum siap diputar", async () => {
   b.dispatchEvent(new Event("seeked"));
   await done;
   assert.equal(ready, true);
+});
+
+test("rewind menangani currentTime 0 tanpa event seeked dan timeout tegas", async () => {
+  class LazyClip extends EventTarget {
+    currentTime = 0;
+    readyState = 1;
+    seeking = false;
+    ended = false;
+    pause() {}
+    load() {}
+  }
+  const a = new LazyClip();
+  const ready = rewind([a], 500);
+  queueMicrotask(() => {
+    a.readyState = 2;
+    a.dispatchEvent(new Event("loadeddata"));
+  });
+  await ready;
+
+  const stuck = new LazyClip();
+  await assert.rejects(() => rewind([stuck], 40), /Seek gagal/);
+});
+
+test("playVideos timeout memutus video yang macet seperti WebKit tersembunyi", async () => {
+  let paused = false;
+  const hung = {
+    play: () => new Promise(() => {}),
+    pause: () => {
+      paused = true;
+    },
+  };
+  await assert.rejects(() => playVideos([hung], 40), /timeout/i);
+  assert.equal(paused, true);
+
+  let okPlayed = false;
+  await playVideos(
+    [
+      {
+        play: async () => {
+          okPlayed = true;
+        },
+        pause() {},
+      },
+    ],
+    200,
+  );
+  assert.equal(okPlayed, true);
+});
+
+test("download memicu anchor sinkron tanpa revoke instan dan fallback aman", async (t) => {
+  const appended = [];
+  const removed = [];
+  const revoked = [];
+  let clicked = false;
+  const originalDocument = globalThis.document;
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, "a");
+      return {
+        download: "",
+        href: "",
+        rel: "",
+        style: {},
+        click() {
+          clicked = true;
+          assert.equal(appended.length, 1);
+          assert.equal(removed.length, 0);
+        },
+        remove() {
+          removed.push(this);
+        },
+      };
+    },
+    body: {
+      append(node) {
+        appended.push(node);
+      },
+    },
+  };
+  URL.createObjectURL = () => "blob:managed-test";
+  URL.revokeObjectURL = (url) => revoked.push(url);
+  t.after(() => {
+    globalThis.document = originalDocument;
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
+    revokeAllDownloads();
+  });
+
+  const zip = new Blob(["zip"], { type: "application/zip" });
+  const mode = download(zip, "photobooth.zip", {
+    url: "blob:precreated",
+    removeDelayMs: 25,
+  });
+  assert.equal(mode, "anchor");
+  assert.equal(clicked, true);
+  assert.equal(appended[0].href, "blob:precreated");
+  assert.equal(appended[0].download, "photobooth.zip");
+  assert.equal(removed.length, 0);
+  assert.equal(revoked.length, 0);
+
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(removed.length, 1);
+  assert.equal(revoked.length, 0);
+
+  assert.equal(even(601), 602);
+  assert.equal(even(1200), 1200);
 });

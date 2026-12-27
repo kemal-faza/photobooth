@@ -308,6 +308,9 @@ main.prepare {
 .slot:focus-visible {
   background: #30d7eb55;
 }
+.slot.active {
+  box-shadow: inset 0 0 0 3px var(--accent);
+}
 .slot:active {
   cursor: grabbing;
 }
@@ -339,6 +342,18 @@ main:is(.result, .editor, .final) {
 }
 .editor .thumbs button {
   width: clamp(62px, 9dvh, 84px);
+}
+.editor-actions {
+  flex-direction: column;
+  gap: 8px;
+}
+.editor-actions button {
+  width: 100%;
+  flex: none;
+}
+.retake {
+  font-size: 15px;
+  min-height: 46px;
 }
 #notice {
   position: fixed;
@@ -412,10 +427,12 @@ main:is(.result, .editor, .final) {
 }
 .clip {
   position: fixed;
-  inset: 0;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
+  top: 0;
+  left: 0;
+  width: 2px;
+  height: 2px;
+  opacity: 0.001;
+  z-index: -1;
   pointer-events: none;
 }
 .counter .digit {
@@ -458,16 +475,11 @@ main:is(.result, .editor, .final) {
   border: none;
 }
 .editor .thumbs span {
-  display: grid;
-  place-items: center;
-  left: auto;
-  right: 4px;
-  padding: 5px;
-  border-radius: 50%;
-}
-.editor .thumbs svg {
-  width: 18px;
-  height: 18px;
+  left: 4px;
+  right: auto;
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 8px;
 }
 .prepare + #notice {
   top: calc(var(--top) + 58px);

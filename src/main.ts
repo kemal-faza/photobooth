@@ -8,6 +8,8 @@ import {
   cameraRecorder,
   cameraFrame,
   release,
+  releaseCanvas,
+  even,
   attach,
   wait,
   formats,
@@ -17,8 +19,10 @@ import {
   originals,
   extension,
   rewind,
+  playVideos,
   archive,
   download,
+  revokeAllDownloads,
   type Pose,
 } from "./media";
 
@@ -186,7 +190,7 @@ function prepare(replace?: number) {
         return;
       }
       refresh();
-      if (replace !== undefined) result("editor");
+      if (replace !== undefined) result("editor", replace);
       else if (
         !poses.some(Boolean) ||
         confirm("Hapus semua pose dan kembali?")
@@ -226,7 +230,7 @@ function prepare(replace?: number) {
   function refresh() {
     back.textContent = retry === undefined ? "Kembali" : "Batal";
     heading.textContent =
-      retry === undefined ? "Siapkan pose" : "Ulang pose " + (retry + 1);
+      retry === undefined ? "Siapkan pose" : "Take ulang Pose " + (retry + 1);
     thumbs.replaceChildren(
       ...poses.map((p, i) => {
         const b = button(
@@ -248,7 +252,9 @@ function prepare(replace?: number) {
     );
     help.textContent = busy
       ? "Tetap di area terang"
-      : "Ketuk kotak untuk memilih dari galeri";
+      : replace !== undefined
+        ? "Ketuk Pose " + (replace + 1) + " untuk ganti dari galeri"
+        : "Ketuk kotak untuk memilih dari galeri";
     shutter.innerHTML = stream
       ? icon("camera") + " Siap"
       : icon("flip") + " Coba kamera";
@@ -329,8 +335,9 @@ function prepare(replace?: number) {
     input.accept = "image/*,.heic,.heif,.hif,.tiff,.tif,.avif,.webp,.jxl";
     input.multiple = replace === undefined;
     input.onchange = async () => {
+      const selected = Array.from(input.files ?? []);
       input.remove();
-      if (closed || busy) return;
+      if (closed || busy || !selected.length) return;
       busy = true;
       refresh();
       help.textContent = "Membuka foto…";
@@ -338,9 +345,7 @@ function prepare(replace?: number) {
         i,
         ...poses.flatMap((p, j) => (!p && j !== i ? [j] : [])),
       ];
-      for (const [k, file] of Array.from(input.files ?? [])
-        .slice(0, indices.length)
-        .entries()) {
+      for (const [k, file] of selected.slice(0, indices.length).entries()) {
         try {
           const p = await photo(file);
           if (closed) {
@@ -364,7 +369,7 @@ function prepare(replace?: number) {
       }
       busy = false;
       if (poses.every(Boolean) && !closed)
-        result(replace === undefined ? "result" : "editor");
+        result(replace === undefined ? "result" : "editor", replace ?? 0);
       else refresh();
     };
     input.click();
@@ -391,7 +396,8 @@ function prepare(replace?: number) {
         stage.animate([{ opacity: 0.25 }, { opacity: 1 }], { duration: 250 });
       const image = blob(c, "image/jpeg")
         .then(photo)
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => releaseCanvas(c));
       if (recorder) heading.textContent = "Tahan pose";
       if (recorder) await wait(1500);
       flash.off();
@@ -426,7 +432,7 @@ function prepare(replace?: number) {
       set(i, p);
       retry = undefined;
       if (poses.every(Boolean)) {
-        result(replace === undefined ? "result" : "editor");
+        result(replace === undefined ? "result" : "editor", replace ?? 0);
         return;
       }
       busy = false;
@@ -466,7 +472,7 @@ function prepare(replace?: number) {
   }
   openCamera();
 }
-function result(mode: "result" | "editor" | "final") {
+function result(mode: "result" | "editor" | "final", activePose = 0) {
   page(mode);
   const all = poses as Pose[];
   const host = el("div", "sheet"),
@@ -487,28 +493,56 @@ function result(mode: "result" | "editor" | "final") {
     return;
   }
   if (mode === "editor") {
-    layout.controls(host, all, order, redraw);
+    let selected = Math.min(Math.max(activePose, 0), all.length - 1);
+    const thumbButtons: HTMLButtonElement[] = [];
+    const retake = button("", () => prepare(selected), "retake");
+    const done = button(
+      "Selesai " + icon("arrow"),
+      () => result("final"),
+      "primary",
+    );
+    function select(pose: number) {
+      selected = pose;
+      thumbButtons.forEach((b, idx) => {
+        const active = idx === selected;
+        b.classList.toggle("selected", active);
+        b.setAttribute("aria-pressed", String(active));
+      });
+      host.querySelectorAll<HTMLButtonElement>(".slot").forEach((slot) => {
+        slot.classList.toggle("active", Number(slot.dataset.pose) === selected);
+      });
+      retake.innerHTML = icon("reset") + " Take ulang Pose " + (selected + 1);
+    }
+    layout.controls(host, all, order, redraw, select);
     const retry = el("div", "thumbs");
     all.forEach((p, i) => {
-      const b = button("", () => prepare(i), "", "Ulang pose " + (i + 1));
+      const b = button("", () => select(i), "", "Pilih Pose " + (i + 1));
       const img = new Image();
       img.src = p.image.src;
       img.alt = "";
-      const mark = el("span");
-      mark.innerHTML = icon("reset");
-      b.append(img, mark);
+      b.append(img, el("span", "", "Pose " + (i + 1)));
+      thumbButtons.push(b);
       retry.append(b);
     });
-    panel.append(el("p", "", "Geser foto, cubit atau gulir untuk zoom"), retry);
+    const actions = el("div", "actions editor-actions");
+    actions.append(retake, done);
     panel.append(
-      button("Selesai " + icon("arrow"), () => result("final"), "primary"),
+      el(
+        "p",
+        "",
+        "Geser/cubit foto. Take ulang mengganti slot kiri & kanan pose terpilih.",
+      ),
+      retry,
+      actions,
     );
+    select(selected);
     return;
   }
   const videos = all.flatMap((p) => (p.video ? [p.video] : []));
   let animation = 0,
     epoch = 0,
-    closed = false;
+    closed = false,
+    zipUrl: string | undefined;
   const zip = button(icon("save") + " Unduh", () => prepareZip(), "primary");
   const again = button(
     icon("reset"),
@@ -519,6 +553,11 @@ function result(mode: "result" | "editor" | "final") {
     "Sesi baru",
   );
   panel.append(zip, again);
+  function clearZipUrl() {
+    if (!zipUrl) return;
+    URL.revokeObjectURL(zipUrl);
+    zipUrl = undefined;
+  }
   function pause() {
     epoch++;
     cancelAnimationFrame(animation);
@@ -527,6 +566,7 @@ function result(mode: "result" | "editor" | "final") {
   cleanup = () => {
     closed = true;
     pause();
+    clearZipUrl();
   };
   function ended() {
     return videos.some((v) => v.ended);
@@ -537,6 +577,20 @@ function result(mode: "result" | "editor" | "final") {
       if (!v.seeking && v.currentTime - earliest > 0.1)
         v.currentTime = earliest;
   }
+  function nextFrame(timeoutMs = 150) {
+    return new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        cancelAnimationFrame(raf);
+        resolve();
+      };
+      const timer = setTimeout(finish, timeoutMs);
+      const raf = requestAnimationFrame(finish);
+    });
+  }
   function play() {
     pause();
     if (!videos.length || closed) return;
@@ -544,9 +598,9 @@ function result(mode: "result" | "editor" | "final") {
     let due = 0;
     async function cycle() {
       try {
-        await rewind(videos);
+        await rewind(videos, 2500);
         if (id !== epoch) return;
-        await Promise.all(videos.map((v) => v.play()));
+        await playVideos(videos, 2500);
         if (id === epoch) tick(performance.now());
       } catch {
         if (id !== epoch) return;
@@ -569,24 +623,41 @@ function result(mode: "result" | "editor" | "final") {
     }
     void cycle();
   }
-  function still() {
+  async function still() {
     const c = canvas(album.width, album.height);
-    layout.draw(c, all, order, false);
-    return blob(c);
+    try {
+      layout.draw(c, all, order, false);
+      return await blob(c);
+    } finally {
+      releaseCanvas(c);
+    }
   }
   async function movie() {
+    const deadline = performance.now() + 10_000;
+    const mimeTypes = formats();
+    if (!mimeTypes.length) throw Error("Perekam video tidak didukung");
     for (const [factor, fps] of [
       [1, 30],
       [0.75, 24],
       [0.5, 20],
     ]) {
-      const c = canvas(album.width * factor, album.height * factor);
-      if (!c.captureStream) throw Error();
-      const stream = c.captureStream(fps);
+      if (closed || performance.now() > deadline - 1500) break;
+      const c = canvas(even(album.width * factor), even(album.height * factor));
+      if (!c.captureStream) {
+        releaseCanvas(c);
+        throw Error("captureStream tidak didukung");
+      }
+      let stream: MediaStream;
       try {
-        for (const type of formats()) {
-          if (closed) throw Error();
-          await rewind(videos);
+        stream = c.captureStream(fps);
+      } catch (error) {
+        releaseCanvas(c);
+        throw error;
+      }
+      try {
+        for (const type of mimeTypes) {
+          if (closed || performance.now() > deadline - 1500) throw Error();
+          await rewind(videos, 2500);
           if (closed) throw Error();
           layout.draw(c, all, order, true);
           const recorder = record(stream, [type], factor);
@@ -596,13 +667,18 @@ function result(mode: "result" | "editor" | "final") {
           let file: Blob | undefined;
           try {
             layout.draw(c, all, order, true);
-            await Promise.all(videos.map((v) => v.play()));
+            await playVideos(videos, 2500);
             let next = 1000 / fps;
+            let moved = false;
             while (!ended()) {
-              await new Promise(requestAnimationFrame);
+              await nextFrame(150);
               if (closed) throw Error();
               const elapsed = performance.now() - begin;
-              if (elapsed >= 3500) break;
+              if (!moved && videos.some((v) => v.currentTime > 0.05))
+                moved = true;
+              if (!moved && elapsed >= 1200)
+                throw Error("Video tidak bergerak");
+              if (elapsed >= 3500 || performance.now() >= deadline) break;
               if (elapsed < next) continue;
               synchronize();
               layout.draw(c, all, order, true);
@@ -622,15 +698,19 @@ function result(mode: "result" | "editor" | "final") {
         }
       } finally {
         stream.getTracks().forEach((t) => t.stop());
+        releaseCanvas(c);
       }
     }
-    throw Error();
+    throw Error("Video strip gagal dibuat");
   }
   // Build the ZIP ahead of the click, so downloads retain user activation on mobile.
   async function prepareZip() {
     pause();
+    clearZipUrl();
     zip.disabled = true;
     zip.textContent = "Menyiapkan ZIP…";
+    await wait(0);
+    if (closed) return;
     try {
       const files = originals(all);
       files["strip.png"] = await still();
@@ -639,20 +719,26 @@ function result(mode: "result" | "editor" | "final") {
           const clip = await movie();
           files["strip." + extension(clip)] = clip;
         } catch {
-          if (!closed) tell("Video strip gagal. Foto dan klip tetap disimpan.");
+          if (!closed)
+            tell(
+              "Video strip tidak didukung di perangkat ini. Foto dan klip tetap disimpan.",
+            );
         }
       }
       if (closed) return;
-      play();
       const data = await archive(files);
       if (closed) return;
-      zip.onclick = () => download(data, "photobooth.zip");
+      const url = URL.createObjectURL(data);
+      zipUrl = url;
+      zip.onclick = () => download(data, "photobooth.zip", { url });
       zip.innerHTML = icon("save") + " Unduh";
+      play();
     } catch {
       if (closed) return;
       play();
+      zip.onclick = () => prepareZip();
       zip.textContent = "Coba lagi";
-      tell("ZIP gagal dibuat.");
+      tell("ZIP gagal dibuat. Ketuk Coba lagi.");
     } finally {
       zip.disabled = false;
     }
@@ -662,6 +748,7 @@ function result(mode: "result" | "editor" | "final") {
 window.addEventListener("pagehide", () => {
   cleanup();
   clear();
+  revokeAllDownloads();
 });
 window.addEventListener("pageshow", (e) => {
   if (e.persisted) home();

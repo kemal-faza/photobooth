@@ -43,6 +43,7 @@ async function check() {
     };
     // The source has red on the left. Only front-camera output should swap it.
     await page.addInitScript(() => {
+      window.__cameraPalette = ["red", "blue"];
       navigator.mediaDevices.getUserMedia = async () => {
         const source = document.createElement("canvas");
         source.width = 640;
@@ -54,9 +55,10 @@ async function check() {
             clearInterval(timer);
             return;
           }
-          g.fillStyle = "red";
+          const [left, right] = window.__cameraPalette;
+          g.fillStyle = left;
           g.fillRect(0, 0, 320, 480);
-          g.fillStyle = "blue";
+          g.fillStyle = right;
           g.fillRect(320, 0, 320, 480);
           g.fillStyle = "white";
           g.font = "42px sans-serif";
@@ -181,6 +183,65 @@ async function check() {
     const after = await crops();
     assert.notEqual(after[0], before[0]);
     assert.equal(after[1], before[1]);
+
+    // Alur Take ulang di Edit Strip: pilih pose -> masuk kamera -> batal -> take ulang -> kembali ke Edit Strip
+    await page
+      .getByRole("button", { name: "Pilih Pose 1", exact: true })
+      .click();
+    assert.equal(await page.locator(".slot.active").count(), 2);
+    const pose1BeforeRetake = await page
+      .locator(".thumbs img")
+      .first()
+      .getAttribute("src");
+    await click("Take ulang Pose 1");
+    await page.waitForSelector(".stage canvas");
+    assert.equal(await page.locator("h1").textContent(), "Take ulang Pose 1");
+    await click("Batal");
+    await page.waitForSelector(".editor .sheet");
+    assert.equal(
+      await page.locator(".thumbs img").first().getAttribute("src"),
+      pose1BeforeRetake,
+    );
+    assert.deepEqual(await crops(), after);
+
+    // Take ulang Pose 1 dengan warna baru (hijau/kuning) -> langsung kembali ke Edit Strip, crop Pose 2 tetap utuh
+    await page.evaluate(() => {
+      window.__cameraPalette = ["lime", "yellow"];
+    });
+    await click("Take ulang Pose 1");
+    await page.waitForSelector(".stage canvas");
+    await click("Siap");
+    await page.waitForSelector(".editor .sheet", { timeout: 20000 });
+    const pose1AfterRetake = await page
+      .locator(".thumbs img")
+      .first()
+      .getAttribute("src");
+    assert.notEqual(pose1AfterRetake, pose1BeforeRetake);
+    assert.deepEqual(await crops(), after);
+    assert(
+      await page
+        .locator(".thumbs img")
+        .first()
+        .evaluate((el) => {
+          const c = document.createElement("canvas");
+          const g = c.getContext("2d");
+          g.drawImage(el, 0, 0, 100, 100);
+          const left = g.getImageData(10, 20, 1, 1).data;
+          const right = g.getImageData(90, 20, 1, 1).data;
+          // Front camera mirrored: yellow on left (R+G high, B low), lime on right (G high, R low)
+          return (
+            left[0] > 200 &&
+            left[1] > 200 &&
+            left[2] < 50 &&
+            right[1] > 200 &&
+            right[0] < 50
+          );
+        }),
+    );
+    await page.evaluate(() => {
+      window.__cameraPalette = ["red", "blue"];
+    });
+
     const edited = await page
       .locator(".sheet canvas")
       .evaluate((c) => c.toDataURL().split(",")[1]);
@@ -270,12 +331,107 @@ async function check() {
     }
     assert(cameraNames.some((name) => /^strip\.(mp4|webm)$/.test(name)));
 
+    // Skenario 4: simulasi iOS/WebKit video.play() macet & revoke URL tidak instan -> fallback ZIP tetap valid & tidak macet
+    const iosPage = await browser.newPage({
+      viewport: { width: 390, height: 844 },
+    });
+    const iosProblems = [];
+    iosPage.on("pageerror", (e) => iosProblems.push(String(e)));
+    await iosPage.addInitScript(() => {
+      const revoked = [];
+      const origRevoke = URL.revokeObjectURL.bind(URL);
+      URL.revokeObjectURL = (u) => {
+        revoked.push(u);
+        return origRevoke(u);
+      };
+      window.__revokedUrls = revoked;
+      const origPlay = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        if (this.classList.contains("clip")) return new Promise(() => {});
+        return origPlay.call(this);
+      };
+      navigator.mediaDevices.getUserMedia = async () => {
+        const source = document.createElement("canvas");
+        source.width = 640;
+        source.height = 480;
+        const g = source.getContext("2d");
+        const stream = source.captureStream(25);
+        const timer = setInterval(() => {
+          if (!stream.active) {
+            clearInterval(timer);
+            return;
+          }
+          g.fillStyle = "purple";
+          g.fillRect(0, 0, 640, 480);
+        }, 40);
+        return stream;
+      };
+    });
+    await iosPage.goto(url);
+    await iosPage.getByRole("button", { name: "Mulai", exact: true }).click();
+    await iosPage.waitForSelector(".stage canvas");
+    await iosPage.getByRole("button", { name: "Siap", exact: true }).click();
+    await iosPage.waitForSelector(".counter.change", { timeout: 12000 });
+    await iosPage
+      .getByRole("button", { name: "Ulang pose 1", exact: true })
+      .click();
+    await iosPage.getByRole("button", { name: "Batal", exact: true }).click();
+    const iosEvent = iosPage.waitForEvent("filechooser");
+    await iosPage.locator(".thumbs button").nth(1).click();
+    await (
+      await iosEvent
+    ).setFiles(
+      Array(2).fill({
+        name: "sample.png",
+        mimeType: "image/png",
+        buffer: bytes,
+      }),
+    );
+    await iosPage.waitForSelector(".sheet");
+    await iosPage
+      .getByRole("button", { name: "Edit strip", exact: true })
+      .click();
+    await iosPage.getByRole("button", { name: "Selesai", exact: true }).click();
+    const unduhBtn = iosPage.getByRole("button", {
+      name: "Unduh",
+      exact: true,
+    });
+    await unduhBtn.waitFor({ state: "visible", timeout: 10000 });
+    await iosPage.waitForFunction(
+      () => {
+        const b = document.querySelector("button.primary");
+        return b && !b.disabled && b.textContent?.includes("Unduh");
+      },
+      null,
+      { timeout: 10000 },
+    );
+    const revokedBefore = await iosPage.evaluate(
+      () => window.__revokedUrls.length,
+    );
+    const iosDownload = iosPage.waitForEvent("download");
+    await unduhBtn.click();
+    const iosFiles = unzipSync(
+      await readFile(await (await iosDownload).path()),
+    );
+    const iosNames = Object.keys(iosFiles).sort();
+    assert(iosNames.includes("strip.png"));
+    assert(iosNames.includes("pose-1.jpeg"));
+    assert(iosNames.some((name) => /^live-1\.(mp4|webm)$/.test(name)));
+    assert(!iosNames.some((name) => /^strip\.(mp4|webm)$/.test(name)));
+    const revokedAfter = await iosPage.evaluate(
+      () => window.__revokedUrls.length,
+    );
+    assert.equal(revokedAfter, revokedBefore);
+    assert.deepEqual(iosProblems, []);
+    await iosPage.close();
+
     assert.deepEqual(problems, []);
     console.log("ZIP campuran:", mixedNames.join(", "));
     console.log("ZIP semua galeri:", galleryNames.join(", "));
     console.log("ZIP semua kamera:", cameraNames.join(", "));
+    console.log("ZIP fallback iOS/WebKit:", iosNames.join(", "));
     console.log(
-      "Ulang, kamera terputus, galeri, zoom, ZIP (campuran/galeri/kamera), sesi baru dan jaringan lulus",
+      "Ulang, Take ulang Edit Strip, kamera terputus, galeri, zoom, ZIP (campuran/galeri/kamera/fallback), sesi baru dan jaringan lulus",
     );
   } finally {
     await browser.close();

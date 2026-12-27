@@ -1,3 +1,4 @@
+import { Zip, ZipPassThrough } from "fflate";
 import { checkSize } from "./limits.ts";
 import { inspect, decodeFallback, workingCopy } from "./gallery.ts";
 export type Pose = {
@@ -9,6 +10,11 @@ export type Pose = {
 };
 export const wait = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
+export const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
+export function releaseCanvas(c: HTMLCanvasElement) {
+  c.width = 0;
+  c.height = 0;
+}
 async function withTimeout<T>(promise: Promise<T>, ms: number) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<undefined>((resolve) => {
@@ -26,10 +32,31 @@ export function canvas(w: number, h: number) {
   c.height = h;
   return c;
 }
-export function blob(c: HTMLCanvasElement, type = "image/png") {
-  return new Promise<Blob>((resolve, reject) =>
-    c.toBlob((b) => (b ? resolve(b) : reject(Error())), type, 0.98),
-  );
+export function blob(
+  c: HTMLCanvasElement,
+  type = "image/png",
+  timeoutMs = 8000,
+) {
+  return new Promise<Blob>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(Error("Encode gambar timeout")),
+      timeoutMs,
+    );
+    try {
+      c.toBlob(
+        (b) => {
+          clearTimeout(timer);
+          if (b) resolve(b);
+          else reject(Error("Encode gambar gagal"));
+        },
+        type,
+        0.98,
+      );
+    } catch (error) {
+      clearTimeout(timer);
+      reject(error);
+    }
+  });
 }
 export async function photo(
   file: Blob,
@@ -54,7 +81,13 @@ export async function photo(
       checkSize(w, h);
       if (Math.max(w, h) > 3200) copy = workingCopy(image, w, h);
     }
-    if (copy) await load(await blob(copy));
+    if (copy) {
+      try {
+        await load(await blob(copy));
+      } finally {
+        releaseCanvas(copy);
+      }
+    }
     return { image, photo: gallery ? undefined : original, gallery };
   } catch (e) {
     if (image.src) URL.revokeObjectURL(image.src);
@@ -68,7 +101,7 @@ export function release(p?: Pose) {
 }
 function detach(video: HTMLVideoElement) {
   video.pause();
-  video.onloadeddata = video.onerror = null;
+  video.onloadeddata = video.oncanplay = video.onerror = null;
   URL.revokeObjectURL(video.src);
   video.removeAttribute("src");
   video.load();
@@ -78,8 +111,9 @@ export function formats() {
   return typeof MediaRecorder === "undefined" || !MediaRecorder.isTypeSupported
     ? []
     : [
-        "video/mp4;codecs=avc1.42E02A",
         "video/mp4",
+        "video/mp4;codecs=avc1.42E01E",
+        "video/mp4;codecs=avc1.42E02A",
         "video/webm;codecs=vp8",
         "video/webm",
       ].filter(
@@ -93,30 +127,39 @@ export function record(stream: MediaStream, types = formats(), factor = 1) {
     try {
       const rec = new MediaRecorder(stream, {
         mimeType,
-        videoBitsPerSecond: Math.round(9000000 * factor * factor),
+        videoBitsPerSecond: Math.round(6_000_000 * factor * factor),
       });
       const chunks: Blob[] = [];
+      let failed = false;
       const result = new Promise<Blob | undefined>((resolve) => {
         rec.ondataavailable = (e) => {
-          if (e.data.size) chunks.push(e.data);
+          if (e.data && e.data.size) chunks.push(e.data);
         };
-        rec.onerror = () => resolve(undefined);
+        rec.onerror = () => {
+          failed = true;
+          resolve(undefined);
+        };
         rec.onstop = () =>
           resolve(
-            chunks.length
+            !failed && chunks.length
               ? new Blob(chunks, { type: mimeType.split(";")[0] })
               : undefined,
           );
       });
-      rec.start();
+      try {
+        rec.start(500);
+      } catch {
+        rec.start();
+      }
       const finish = async () => {
-        if (rec.state === "inactive") return undefined;
+        if (failed) return undefined;
+        if (rec.state === "inactive") return withTimeout(result, 500);
         try {
           rec.stop();
         } catch {
           return undefined;
         }
-        return withTimeout(result, 4000);
+        return withTimeout(result, 3500);
       };
       return { finish, mimeType };
     } catch {
@@ -126,7 +169,7 @@ export function record(stream: MediaStream, types = formats(), factor = 1) {
 }
 // CSS mirrors the preview only. Flip source pixels once here, before any crop.
 export function cameraFrame(camera: HTMLVideoElement, mirror: boolean) {
-  const c = canvas(camera.videoWidth, camera.videoHeight);
+  const c = canvas(even(camera.videoWidth), even(camera.videoHeight));
   const ctx = c.getContext("2d")!;
   if (mirror) ctx.setTransform(-1, 0, 0, 1, c.width, 0);
   const draw = () => ctx.drawImage(camera, 0, 0, c.width, c.height);
@@ -147,12 +190,14 @@ export function cameraRecorder(
   try {
     mirrored = source.canvas.captureStream(30);
   } catch {
+    releaseCanvas(source.canvas);
     return;
   }
   const stop = () => mirrored.getTracks().forEach((track) => track.stop());
   const recorder = record(mirrored, types);
   if (!recorder) {
     stop();
+    releaseCanvas(source.canvas);
     return;
   }
   let animation = 0,
@@ -173,6 +218,7 @@ export function cameraRecorder(
         return await recorder.finish();
       } finally {
         stop();
+        releaseCanvas(source.canvas);
       }
     },
   };
@@ -183,29 +229,78 @@ export async function attach(p: Pose, clip: Blob) {
   video.className = "clip";
   video.setAttribute("muted", "");
   video.setAttribute("playsinline", "");
+  video.setAttribute("webkit-playsinline", "");
   video.muted = true;
   video.playsInline = true;
   video.preload = "auto";
   const ready = new Promise<boolean>((resolve) => {
-    video.onloadeddata = () => resolve(true);
-    video.onerror = () => resolve(false);
+    const ok = () => resolve(true);
+    const fail = () => resolve(false);
+    video.onloadeddata = ok;
+    video.oncanplay = ok;
+    video.onerror = fail;
   });
   document.body.append(video);
   video.src = URL.createObjectURL(clip);
   video.load();
-  if (await withTimeout(ready, 3000)) {
+  if (video.readyState >= 2 || (await withTimeout(ready, 3000))) {
+    video.onloadeddata = video.oncanplay = video.onerror = null;
     p.clip = clip;
     p.video = video;
   } else detach(video);
 }
-export function download(data: Blob, name: string) {
+const pendingUrls = new Set<string>();
+export function revokeAllDownloads() {
+  pendingUrls.forEach((url) => URL.revokeObjectURL(url));
+  pendingUrls.clear();
+}
+export function download(
+  data: Blob,
+  name: string,
+  options: { url?: string; removeDelayMs?: number } = {},
+) {
+  const type =
+    data.type ||
+    (name.endsWith(".zip") ? "application/zip" : "application/octet-stream");
+  const typed = data.type === type ? data : new Blob([data], { type });
+  const managed = Boolean(options.url);
+  const href = options.url ?? URL.createObjectURL(typed);
+  if (!managed) pendingUrls.add(href);
+
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(data);
-  a.download = name;
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  if ("download" in a) {
+    a.href = href;
+    a.download = name;
+    a.rel = "noopener";
+    a.style.display = "none";
+    document.body.append(a);
+    try {
+      a.click();
+      setTimeout(() => a.remove(), options.removeDelayMs ?? 1000);
+      return "anchor" as const;
+    } catch {
+      a.remove();
+    }
+  }
+
+  if (
+    typeof File !== "undefined" &&
+    typeof navigator !== "undefined" &&
+    typeof navigator.share === "function"
+  ) {
+    const file = new File([typed], name, { type });
+    const payload = { files: [file], title: name };
+    if (!navigator.canShare || navigator.canShare(payload)) {
+      void navigator.share(payload).catch((error) => {
+        if (error && (error as Error).name === "AbortError") return;
+        globalThis.open?.(href, "_blank", "noopener");
+      });
+      return "share" as const;
+    }
+  }
+
+  globalThis.open?.(href, "_blank", "noopener");
+  return "open" as const;
 }
 export function extension(file: Blob) {
   const known: Record<string, string> = {
@@ -243,12 +338,15 @@ export function originals(poses: Pick<Pose, "photo" | "clip" | "gallery">[]) {
   return files;
 }
 export async function archive(files: Record<string, Blob>) {
-  const { Zip, ZipPassThrough } = await import("fflate");
-  const chunks: Blob[] = [];
+  const chunks: Uint8Array[] = [];
+  let zipError: unknown;
   // Pass-through entries emit synchronously and avoid staging every input in RAM.
   const zip = new Zip((err, data) => {
-    if (err) throw err;
-    chunks.push(new Blob([data]));
+    if (err) {
+      zipError = err;
+      return;
+    }
+    chunks.push(data);
   });
   for (const [name, file] of Object.entries(files)) {
     const entry = new ZipPassThrough(name);
@@ -258,33 +356,46 @@ export async function archive(files: Record<string, Blob>) {
       entry.push(
         new Uint8Array(await file.slice(offset, offset + step).arrayBuffer()),
       );
+      if (zipError) throw zipError;
     }
     entry.push(new Uint8Array(), true);
+    if (zipError) throw zipError;
   }
   zip.end();
-  return new Blob(chunks, { type: "application/zip" });
+  if (zipError) throw zipError;
+  return new Blob(chunks as BlobPart[], { type: "application/zip" });
 }
 
 // Wait for decoded first frames before starting the shared playback clock.
-export async function rewind(videos: HTMLVideoElement[]) {
+export async function rewind(videos: HTMLVideoElement[], timeoutMs = 3000) {
   await Promise.all(
     videos.map(
       (v) =>
         new Promise<void>((resolve, reject) => {
           v.pause();
-          if (v.currentTime === 0 && !v.seeking && v.readyState >= 2) {
+          if (
+            !v.ended &&
+            v.currentTime < 0.01 &&
+            !v.seeking &&
+            v.readyState >= 2
+          ) {
             resolve();
             return;
           }
-          const timer = setTimeout(failed, 3000);
+          const timer = setTimeout(failed, timeoutMs);
           function done() {
             clearTimeout(timer);
             v.removeEventListener("seeked", ready);
+            v.removeEventListener("loadeddata", onData);
+            v.removeEventListener("canplay", onData);
             v.removeEventListener("error", failed);
           }
           function ready() {
             done();
             resolve();
+          }
+          function onData() {
+            if (!v.ended && v.currentTime < 0.01 && !v.seeking) ready();
           }
           function failed() {
             done();
@@ -292,8 +403,33 @@ export async function rewind(videos: HTMLVideoElement[]) {
           }
           v.addEventListener("seeked", ready);
           v.addEventListener("error", failed);
-          v.currentTime = 0;
+          if (!v.ended && v.currentTime < 0.01 && !v.seeking) {
+            v.addEventListener("loadeddata", onData);
+            v.addEventListener("canplay", onData);
+            if (v.readyState === 0) v.load();
+          } else {
+            v.currentTime = 0;
+          }
         }),
     ),
   );
+}
+
+export async function playVideos(videos: HTMLVideoElement[], timeoutMs = 2500) {
+  let timedOut = false;
+  const playing = Promise.all(
+    videos.map((v) => Promise.resolve(v.play())),
+  ).then(
+    () => true as const,
+    (error) => {
+      if (timedOut) return false as const;
+      throw error;
+    },
+  );
+  const started = await withTimeout(playing, timeoutMs);
+  if (!started) {
+    timedOut = true;
+    videos.forEach((v) => v.pause());
+    throw Error("Pemutaran video timeout");
+  }
 }
