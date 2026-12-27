@@ -1,6 +1,9 @@
+import { checkSize } from "./limits.ts";
+import { inspect, decodeFallback, workingCopy } from "./gallery.ts";
 export type Pose = {
   image: HTMLImageElement;
   photo: Blob;
+  gallery: boolean;
   clip?: Blob;
   video?: HTMLVideoElement;
 };
@@ -30,22 +33,26 @@ export function blob(c: HTMLCanvasElement, type = "image/png") {
 }
 export async function photo(file: Blob): Promise<Pose> {
   const image = new Image();
-  image.src = URL.createObjectURL(file);
-  try {
+  const original = file instanceof File ? await inspect(file) : file;
+  async function load(data: Blob) {
+    if (image.src) URL.revokeObjectURL(image.src);
+    image.src = URL.createObjectURL(data);
     await image.decode();
-    // Keep the original bytes, but limit the decoded working image on large imports.
-    const size = Math.max(image.naturalWidth, image.naturalHeight);
-    if (file instanceof File && size > 3200) {
-      const c = canvas(
-        Math.max(1, Math.round((image.naturalWidth * 3200) / size)),
-        Math.max(1, Math.round((image.naturalHeight * 3200) / size)),
-      );
-      c.getContext("2d")!.drawImage(image, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(image.src);
-      image.src = URL.createObjectURL(await blob(c));
-      await image.decode();
+  }
+  try {
+    let copy: HTMLCanvasElement | undefined;
+    try {
+      await load(original);
+    } catch {
+      copy = await decodeFallback(original);
     }
-    return { image, photo: file };
+    if (!copy && file instanceof File) {
+      const { naturalWidth: w, naturalHeight: h } = image;
+      checkSize(w, h);
+      if (Math.max(w, h) > 3200) copy = workingCopy(image, w, h);
+    }
+    if (copy) await load(await blob(copy));
+    return { image, photo: original, gallery: file instanceof File };
   } catch (e) {
     URL.revokeObjectURL(image.src);
     throw e;
@@ -208,11 +215,14 @@ export function extension(file: Blob) {
     "image/avif": "avif",
     "image/gif": "gif",
     "image/bmp": "bmp",
+    "image/tiff": "tiff",
+    "image/jxl": "jxl",
+    "image/x-icon": "ico",
     "image/svg+xml": "svg",
     "video/mp4": "mp4",
     "video/webm": "webm",
   };
-  const mime = file.type.split(";")[0];
+  const mime = file.type.split(";")[0].trim().toLowerCase();
   if (Object.hasOwn(known, mime)) return known[mime];
   const suffix =
     file instanceof File

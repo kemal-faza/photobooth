@@ -186,6 +186,7 @@ main.prepare {
   pointer-events: auto;
 }
 .prepare .link,
+.lamp,
 .flip {
   position: absolute;
   top: var(--top);
@@ -207,7 +208,7 @@ main.prepare {
   position: absolute;
   top: calc(var(--top) + 13px);
   left: calc(var(--left) + 92px);
-  right: calc(var(--right) + 92px);
+  right: calc(var(--right) + 102px);
   font-size: 18px;
   letter-spacing: -0.025em;
   text-shadow: 0 1px 5px #000b;
@@ -482,5 +483,58 @@ main:is(.result, .editor, .final) {
     left: var(--left);
     width: 52%;
     top: 45%;
+  }
+}
+
+.lamp {
+  right: calc(var(--right) + 54px);
+  z-index: 2;
+  padding: 10px;
+}
+.lamp[aria-pressed="true"] {
+  background: #ffe28a;
+  color: #102e31;
+}
+.lamp[aria-disabled="true"] {
+  opacity: 0.65;
+}
+.lamp[aria-disabled="true"]::after {
+  content: "";
+  position: absolute;
+  width: 26px;
+  height: 2px;
+  background: currentColor;
+  transform: rotate(45deg);
+}
+.stage.lit::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: white;
+  pointer-events: none;
+}
+.stage.lit .counter {
+  color: #102e31;
+  text-shadow: none;
+}
+.prepare .stage.lit + section {
+  background: none;
+}
+.prepare .stage.lit + section :is(h1, p) {
+  color: #102e31;
+  text-shadow: none;
+}
+@media (hover: hover) {
+  .lamp[aria-pressed="true"]:not(:disabled):hover {
+    background: #ffe28a;
+    color: #102e31;
+    filter: brightness(1.04);
+  }
+}
+@media (max-width: 380px) {
+  .prepare h1 {
+    font-size: 15px;
+    top: var(--top);
+    height: 46px;
   }
 }

@@ -1,3 +1,5 @@
+import { flashControl } from "./flash";
+import { GalleryError } from "./limits";
 import "./style.css";
 import { shuffle, type Album } from "./geometry";
 import { frame } from "./frame";
@@ -29,6 +31,7 @@ const albums = Object.values(
 const root = document.querySelector("main")!;
 const notice = document.querySelector<HTMLElement>("#notice")!;
 const paths = {
+  bolt: "M14 2 4 14h7l-1 8 10-13h-7z",
   camera: "M3 7h4l2-3h6l2 3h4v13H3Z M16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
   flip: "M3 11a9 9 0 0 1 16-5l2 3m0-6v6h-6M21 13A9 9 0 0 1 5 18l-2-3m0 6v-6h6",
   plus: "M4 12h16M12 4v16",
@@ -170,6 +173,8 @@ function prepare(replace?: number) {
     "flip",
     "Ganti kamera depan atau belakang",
   );
+  const lamp = button(icon("bolt"), () => {}, "lamp");
+  const flash = flashControl(lamp, stage, tell);
   const shutter = button("", () => run(), "primary");
   const back = button(
     replace === undefined ? "Kembali" : "Batal",
@@ -192,7 +197,7 @@ function prepare(replace?: number) {
     },
     "link",
   );
-  stage.append(cam, message, counter, flip);
+  stage.append(cam, message, counter, lamp, flip);
   controls.append(heading, thumbs, help, actions, back);
   root.append(stage, controls);
   function cancelNext() {
@@ -207,12 +212,14 @@ function prepare(replace?: number) {
     if (change) counter.prepend(el("span", "", "Ganti pose"));
   }
   function stop() {
+    flash.connect();
     stream?.getTracks().forEach((t) => t.stop());
     stream = undefined;
     cam.srcObject = null;
   }
   cleanup = () => {
     closed = true;
+    flash.dispose();
     cancelNext();
     stop();
   };
@@ -248,6 +255,7 @@ function prepare(replace?: number) {
     shutter.onclick = () => (stream ? run() : openCamera());
     actions.replaceChildren(shutter);
     shutter.disabled = busy;
+    flash.setBusy(busy);
     flip.disabled = busy || !stream;
     back.disabled = busy;
   }
@@ -272,6 +280,7 @@ function prepare(replace?: number) {
       }
       const facing = next.getVideoTracks()[0].getSettings().facingMode;
       mirror = facing ? facing === "user" : front;
+      flash.connect(next.getVideoTracks()[0], mirror);
       cam.classList.toggle("mirror", mirror);
       stream = next;
       cam.srcObject = next;
@@ -317,13 +326,14 @@ function prepare(replace?: number) {
     controls.append(input);
     input.oncancel = () => input.remove();
     input.type = "file";
-    input.accept = "image/*";
+    input.accept = "image/*,.heic,.heif,.hif,.tiff,.tif,.avif,.webp,.jxl";
     input.multiple = replace === undefined;
     input.onchange = async () => {
       input.remove();
       if (closed || busy) return;
       busy = true;
       refresh();
+      help.textContent = "Membuka foto…";
       const indices = [
         i,
         ...poses.flatMap((p, j) => (!p && j !== i ? [j] : [])),
@@ -339,9 +349,17 @@ function prepare(replace?: number) {
           }
           set(indices[k], p);
           if (indices[k] === retry) retry = undefined;
-        } catch {
-          tell("Foto gagal dibuka. Coba gambar lain.");
-          break;
+        } catch (error) {
+          busy = false;
+          if (!closed) {
+            refresh();
+            tell(
+              error instanceof GalleryError
+                ? error.message
+                : "Foto rusak atau format belum didukung. Coba JPG atau PNG.",
+            );
+          }
+          return;
         }
       }
       busy = false;
@@ -359,6 +377,7 @@ function prepare(replace?: number) {
         countdown(n);
         const deadline = start + (6 - n) * 1000;
         if (n === 2) {
+          void flash.on();
           await wait(deadline - 500 - performance.now());
           if (stream)
             recorder = cameraRecorder(cam, stream, mirror, candidates());
@@ -375,6 +394,7 @@ function prepare(replace?: number) {
         .catch(() => undefined);
       if (recorder) heading.textContent = "Tahan pose";
       if (recorder) await wait(1500);
+      flash.off();
       const attempt = recorder;
       const clip = attempt?.finish();
       recorder = undefined;
@@ -386,6 +406,7 @@ function prepare(replace?: number) {
       if (!p.video) tell("Pose tersimpan sebagai foto saja");
       return p;
     } finally {
+      flash.off();
       void recorder?.finish();
       counter.textContent = "";
     }
@@ -479,7 +500,7 @@ function result(mode: "result" | "editor" | "final") {
       retry.append(b);
     });
     panel.append(el("p", "", "Geser foto, cubit atau gulir untuk zoom"), retry);
-    if (all.some((p) => p.photo instanceof File))
+    if (all.some((p) => p.gallery))
       panel.append(
         el("p", "metadata", "Foto asli dalam ZIP bisa memuat lokasi."),
       );

@@ -23,3 +23,9 @@ Setelah semua pose terisi, pilih **Edit strip**. Setiap slot punya posisi dan zo
 - Pada perangkat dengan MediaRecorder, periksa loop tanpa audio. Uji ulang tanpa MediaRecorder untuk fallback foto.
 - Geser dan cubit foto, atau gunakan roda mouse. Saat slot terfokus gunakan tombol panah dan + atau -. Periksa bahwa hanya slot yang diedit berubah dan urutan tetap sama sampai ekspor.
 - Periksa dimensi PNG, video jika tersedia, berkas asli, ZIP, dan permintaan jaringan. Konfirmasi sesi baru dan periksa bahwa semua pose kosong.
+
+## Impor dan flash
+
+Browser mencoba membaca gambar terlebih dahulu. Jika perlu, worker lokal memuat [heic-to 1.6.7](https://www.npmjs.com/package/heic-to/v/1.6.7) (LGPL-3.0, [sumber](https://github.com/hoppergee/heic-to)) untuk HEIC/HEIF atau AVIF dan [UTIF 3.1.0](https://www.npmjs.com/package/utif/v/3.1.0) (MIT) untuk halaman pertama TIFF. Konversi hanya untuk salinan kerja. ZIP menyimpan byte sumber galeri dan memakai ekstensi sesuai isi bila dikenali. File dibatasi 64 MiB, 64 megapiksel dan 20.000 piksel per sisi. Codec, memori dan dukungan browser tetap memengaruhi keberhasilan impor.
+
+Ikon kilat mengaktifkan pencahayaan selama pengambilan dan perekaman. Kamera depan menggunakan layar putih; kamera belakang menggunakan LED lewat kemampuan torch jika tersedia. Pindah kamera mengembalikan pilihan ke mati. Verifikasi LED fisik dan terang layar di HP karena pengujian otomatis hanya mensimulasikan kemampuan kamera.
