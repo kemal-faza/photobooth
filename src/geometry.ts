@@ -38,7 +38,7 @@ export function shuffle(n: number, previous: number[] = []) {
   const shift = 1 + Math.floor(Math.random() * (n - 1));
   return [...ids, ...ids.slice(shift), ...ids.slice(0, shift)];
 }
-// Keep both orderings for the session, even when the editor switches albums.
+// Keep both orderings for the session; the album chosen at the start selects one.
 export function sessionOrder(n: number) {
   const standard = shuffle(n);
   let sequential: number[] | undefined;

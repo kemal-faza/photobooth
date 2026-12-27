@@ -204,34 +204,6 @@ svg {
   outline-offset: 0;
   background: #ffffff;
 }
-.frame-switch {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-  width: 100%;
-}
-.frame-pill {
-  min-height: 36px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  font-size: 13px;
-  gap: 7px;
-  flex: 0 1 auto;
-}
-.frame-pill .swatch {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  flex: none;
-  border: 1px solid #00000020;
-}
-.frame-pill.selected {
-  border-color: var(--accent);
-  outline: 2px solid var(--accent);
-  outline-offset: 0;
-  background: #ffffff;
-}
 
 :root {
   --top: max(12px, env(safe-area-inset-top));
@@ -412,7 +384,7 @@ main.prepare {
   cursor: grabbing;
 }
 
-main:is(.result, .editor, .final) {
+main:is(.editor, .final) {
   display: grid;
   grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
   justify-items: center;
@@ -425,7 +397,7 @@ main:is(.result, .editor, .final) {
   height: 100%;
   container-type: size;
 }
-:is(.result, .final) section {
+.final section {
   flex-direction: row;
   gap: 10px;
 }
@@ -477,7 +449,7 @@ main:is(.result, .editor, .final) {
 }
 
 @media (orientation: landscape) {
-  main:is(.result, .editor, .final) {
+  main:is(.editor, .final) {
     grid-template: minmax(0, 1fr) / minmax(0, 1fr) min(42vw, 330px);
     max-width: calc(67dvh + 410px);
     margin: auto;

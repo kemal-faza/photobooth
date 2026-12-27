@@ -43,7 +43,6 @@ const paths = {
   plus: "M4 12h16M12 4v16",
   arrow: "M3 12h18m-7-7 7 7-7 7",
   reset: "M3 11a9 9 0 1 1 2 7M3 4v7h7",
-  edit: "M4 16L16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4",
   save: "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
 };
 function icon(key: keyof typeof paths) {
@@ -412,7 +411,7 @@ function prepare(replace?: number) {
       }
       busy = false;
       if (poses.every(Boolean) && !closed)
-        result(replace === undefined ? "result" : "editor", replace ?? 0);
+        result("editor", replace ?? 0);
       else refresh();
     };
     input.click();
@@ -475,7 +474,7 @@ function prepare(replace?: number) {
       set(i, p);
       retry = undefined;
       if (poses.every(Boolean)) {
-        result(replace === undefined ? "result" : "editor", replace ?? 0);
+        result("editor", replace ?? 0);
         return;
       }
       busy = false;
@@ -515,7 +514,7 @@ function prepare(replace?: number) {
   }
   openCamera();
 }
-function result(mode: "result" | "editor" | "final", activePose = 0) {
+function result(mode: "editor" | "final", activePose = 0) {
   page(mode);
   const all = poses as Pose[];
   const host = el("div", "sheet"),
@@ -529,35 +528,15 @@ function result(mode: "result" | "editor" | "final", activePose = 0) {
   root.append(space, panel);
   const redraw = () => layout.draw(screen, all, order, false);
   redraw();
-  if (mode === "result") {
-    panel.append(
-      button(icon("edit") + " Edit strip", () => result("editor"), "primary"),
-    );
-    return;
-  }
   if (mode === "editor") {
     let selected = Math.min(Math.max(activePose, 0), all.length - 1);
-    let closed = false;
-    let switchRequest = 0;
-    let switching = false;
     const thumbButtons: HTMLButtonElement[] = [];
-    const switchButtons: HTMLButtonElement[] = [];
     const retake = button("", () => prepare(selected), "retake");
     const done = button(
       "Selesai " + icon("arrow"),
       () => result("final"),
       "primary",
     );
-    cleanup = () => {
-      closed = true;
-    };
-    function setBusy(state: boolean) {
-      switching = state;
-      retake.disabled = state;
-      done.disabled = state;
-      thumbButtons.forEach((b) => (b.disabled = state));
-      switchButtons.forEach((b) => (b.disabled = state));
-    }
     function select(pose: number) {
       selected = pose;
       thumbButtons.forEach((b, idx) => {
@@ -569,42 +548,6 @@ function result(mode: "result" | "editor" | "final", activePose = 0) {
         slot.classList.toggle("active", Number(slot.dataset.pose) === selected);
       });
       retake.innerHTML = icon("reset") + " Take ulang Pose " + (selected + 1);
-    }
-    const compatible = albums.filter((a) => a.slots.length === all.length);
-    function syncSwitch() {
-      switchButtons.forEach((b, idx) => {
-        const active = compatible[idx] === album;
-        b.classList.toggle("selected", active);
-        b.setAttribute("aria-checked", String(active));
-      });
-    }
-    async function switchAlbum(next: Album) {
-      if (switching || next === album) return;
-      const req = ++switchRequest;
-      setBusy(true);
-      try {
-        const nextLayout = await frame(next);
-        if (closed || req !== switchRequest) return;
-        album = next;
-        order = orderFor(album);
-        layout = nextLayout;
-        applyAccent(album.accent);
-        host.style.setProperty("--ratio", String(album.width / album.height));
-        if (screen.width !== album.width || screen.height !== album.height) {
-          screen.width = album.width;
-          screen.height = album.height;
-        }
-        screen.setAttribute("aria-label", "Dua strip " + album.name);
-        layout.controls(host, all, order, redraw, select);
-        select(selected);
-        redraw();
-        syncSwitch();
-      } catch {
-        if (!closed && req === switchRequest)
-          tell("Frame gagal dimuat. Coba lagi.");
-      } finally {
-        if (!closed && req === switchRequest) setBusy(false);
-      }
     }
     layout.controls(host, all, order, redraw, select);
     const retry = el("div", "thumbs");
@@ -619,33 +562,15 @@ function result(mode: "result" | "editor" | "final", activePose = 0) {
     });
     const actions = el("div", "actions editor-actions");
     actions.append(retake, done);
-    const items: HTMLElement[] = [
+    panel.append(
       el(
         "p",
         "",
         "Geser atau cubit untuk atur foto. Take ulang mengganti pose ini di kedua strip.",
       ),
       retry,
-    ];
-    if (compatible.length > 1) {
-      const switcher = el("div", "frame-switch");
-      switcher.setAttribute("role", "radiogroup");
-      switcher.setAttribute("aria-label", "Ganti frame");
-      compatible.forEach((a) => {
-        const pill = button("", () => void switchAlbum(a), "frame-pill");
-        pill.type = "button";
-        pill.setAttribute("role", "radio");
-        const dot = el("span", "swatch");
-        dot.style.background = a.accent;
-        pill.append(dot, el("span", "", a.name));
-        switchButtons.push(pill);
-        switcher.append(pill);
-      });
-      syncSwitch();
-      items.push(switcher);
-    }
-    items.push(actions);
-    panel.append(...items);
+      actions,
+    );
     select(selected);
     return;
   }
@@ -658,7 +583,10 @@ function result(mode: "result" | "editor" | "final", activePose = 0) {
   const again = button(
     icon("reset"),
     () => {
-      if (confirm("Hapus semua foto dan klip sesi ini?")) reset();
+      if (confirm("Hapus semua foto dan klip sesi ini?")) {
+        clear();
+        home();
+      }
     },
     "reset",
     "Sesi baru",

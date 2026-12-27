@@ -142,9 +142,19 @@ async function check() {
     assert.equal(await pose.getAttribute("src"), original);
     await click("Batal");
     await choose(1, 2);
-    await page.waitForSelector(".sheet");
-    assert.equal(await page.locator("button").count(), 1);
-    await click("Edit strip");
+    await page.waitForSelector(".editor .sheet");
+    assert.equal(
+      await page.getByRole("button", { name: "Edit strip", exact: true }).count(),
+      0,
+    );
+    assert.equal(
+      await page.locator(".frame-switch, .frame-pill, main.editor [role=radio]").count(),
+      0,
+    );
+    assert.equal(
+      await page.getByRole("button", { name: "Selesai", exact: true }).isEnabled(),
+      true,
+    );
     for (const media of [
       page.locator(".thumbs img").first(),
       page.locator("video.clip"),
@@ -285,38 +295,74 @@ async function check() {
     await page.waitForSelector(".final");
     page.once("dialog", (d) => d.accept());
     await click("Sesi baru");
+    await page.waitForSelector(".home .frames");
+    assert.equal(await page.locator(".frame-card").count(), 4);
+    assert.equal(
+      await page.getByRole("radio", { name: "Alkateri" }).getAttribute("aria-checked"),
+      "true",
+    );
+    await page.getByRole("radio", { name: "FSTVLST" }).click();
+    assert.equal(
+      await page.locator(".home .preview").getAttribute("alt"),
+      "Preview dua strip FSTVLST",
+    );
+    await click("Mulai");
     await page.waitForSelector(".stage canvas");
     assert.equal(await page.locator(".thumbs img, video.clip").count(), 0);
+    assert.equal(await page.locator(".frames, .frame-switch, .frame-pill").count(), 0);
 
-    // Skenario 2: semua pose dari galeri -> ZIP hanya berisi strip.png
+    // Skenario 2: semua pose dari galeri di FSTVLST -> editor langsung, retake jaga frame & urutan, ZIP hanya strip.png
     await choose(0, 3);
-    await page.waitForSelector(".sheet");
-    await click("Edit strip");
+    await page.waitForSelector(".editor .sheet");
     assert.equal(await page.locator(".thumbs img").count(), 3);
     assert.equal(await page.locator(".metadata").count(), 0);
+    assert.equal(
+      await page.getByRole("button", { name: "Edit strip", exact: true }).count(),
+      0,
+    );
+    assert.equal(
+      await page.locator('.frame-switch, .frame-pill, main.editor [role="radiogroup"], main.editor [role=radio]').count(),
+      0,
+    );
     const poseOrder = () =>
       page
         .locator(".slot")
         .evaluateAll((slots) => slots.map((s) => Number(s.dataset.pose)));
-    const switchTo = async (name) => {
-      const radio = page.getByRole("radio", { name, exact: true });
-      await radio.click();
-      await page
-        .locator('.frame-pill[aria-checked="true"]')
-        .filter({ hasText: name })
-        .waitFor();
-    };
-    const originalOrder = await poseOrder();
-    await switchTo("FSTVLST");
     const ordered = await poseOrder();
     assert.deepEqual(ordered.slice(0, 3), [0, 1, 2]);
     assert.deepEqual(ordered.slice(3).sort(), [0, 1, 2]);
     assert.notDeepEqual(ordered.slice(3), [0, 1, 2]);
-    await switchTo("Alkateri");
-    assert.deepEqual(await poseOrder(), originalOrder);
-    await switchTo("FSTVLST");
     await page.locator(".slot").nth(3).press("=");
     assert.deepEqual(await poseOrder(), ordered);
+    const fstvlstPose1BeforeRetake = await page
+      .locator(".thumbs img")
+      .first()
+      .getAttribute("src");
+    await click("Pilih Pose 1");
+    await click("Take ulang Pose 1");
+    await page.waitForSelector(".stage canvas");
+    assert.equal(await page.locator("h1").textContent(), "Take ulang Pose 1");
+    assert.equal(await page.locator(".frames, .frame-switch, .frame-pill").count(), 0);
+    await choose(0, 1);
+    await page.waitForSelector(".editor .sheet");
+    assert.equal(await page.locator(".thumbs img").count(), 3);
+    assert.notEqual(
+      await page.locator(".thumbs img").first().getAttribute("src"),
+      fstvlstPose1BeforeRetake,
+    );
+    assert.deepEqual(await poseOrder(), ordered);
+    assert.equal(
+      await page.locator(".editor .sheet canvas").getAttribute("aria-label"),
+      "Dua strip FSTVLST",
+    );
+    assert.equal(
+      await page.locator('.frame-switch, .frame-pill, main.editor [role="radiogroup"], main.editor [role=radio]').count(),
+      0,
+    );
+    assert.equal(
+      await page.getByRole("button", { name: "Selesai", exact: true }).isEnabled(),
+      true,
+    );
     const galleryEdited = await page
       .locator(".sheet canvas")
       .evaluate((c) => c.toDataURL().split(",")[1]);
@@ -335,14 +381,28 @@ async function check() {
       true,
     );
 
-    // Skenario 3: semua pose dari kamera -> ZIP berisi strip + semua pose & klip kamera
+    // Skenario 3: semua pose dari kamera -> langsung editor, Selesai tanpa perubahan, ZIP lengkap
     page.once("dialog", (d) => d.accept());
     await click("Sesi baru");
+    await page.waitForSelector(".home .frames");
+    await page.getByRole("radio", { name: "Alkateri" }).click();
+    await click("Mulai");
     await page.waitForSelector(".stage canvas");
     assert.equal(await page.locator(".thumbs img, video.clip").count(), 0);
     await click("Siap");
-    await page.waitForSelector(".sheet", { timeout: 45000 });
-    await click("Edit strip");
+    await page.waitForSelector(".editor .sheet", { timeout: 45000 });
+    assert.equal(
+      await page.locator(".editor .sheet canvas").getAttribute("aria-label"),
+      "Dua strip Alkateri",
+    );
+    assert.equal(
+      await page.getByRole("button", { name: "Edit strip", exact: true }).count(),
+      0,
+    );
+    assert.equal(
+      await page.getByRole("button", { name: "Selesai", exact: true }).isEnabled(),
+      true,
+    );
     const cameraEdited = await page
       .locator(".sheet canvas")
       .evaluate((c) => c.toDataURL().split(",")[1]);
@@ -426,10 +486,13 @@ async function check() {
         buffer: bytes,
       }),
     );
-    await iosPage.waitForSelector(".sheet");
-    await iosPage
-      .getByRole("button", { name: "Edit strip", exact: true })
-      .click();
+    await iosPage.waitForSelector(".editor .sheet");
+    assert.equal(
+      await iosPage
+        .getByRole("button", { name: "Edit strip", exact: true })
+        .count(),
+      0,
+    );
     await iosPage.getByRole("button", { name: "Selesai", exact: true }).click();
     const unduhBtn = iosPage.getByRole("button", {
       name: "Unduh",
@@ -464,7 +527,7 @@ async function check() {
     assert.deepEqual(iosProblems, []);
     await iosPage.close();
 
-    // Skenario 5: Katalog multi-frame, lazy loading, ganti frame di Edit Strip, render & ZIP
+    // Skenario 5: katalog multi-frame, lazy loading, pilih frame di beranda, editor tanpa pengalih frame, render & ZIP
     const dcPage = await browser.newPage({
       viewport: { width: 390, height: 844 },
     });
@@ -567,14 +630,29 @@ async function check() {
         buffer: bytes,
       }),
     );
-    await dcPage.waitForSelector(".sheet");
-    assert.equal(await dcPage.locator("button").count(), 1);
-    await dcPage
-      .getByRole("button", { name: "Edit strip", exact: true })
-      .click();
-    assert.equal(await dcPage.locator(".slot").count(), 6);
-    assert.equal(await dcPage.locator(".sheet svg").count(), 1);
-    assert.equal(await dcPage.locator(".frame-pill").count(), 4);
+    await dcPage.waitForSelector(".editor .sheet");
+    assert.equal(
+      await dcPage
+        .getByRole("button", { name: "Edit strip", exact: true })
+        .count(),
+      0,
+    );
+    assert.equal(await dcPage.locator(".editor .slot").count(), 6);
+    assert.equal(await dcPage.locator(".editor .sheet svg").count(), 1);
+    assert.equal(
+      await dcPage
+        .locator('.frame-switch, .frame-pill, main.editor [role="radiogroup"], main.editor [role=radio]')
+        .count(),
+      0,
+    );
+    assert.equal(
+      await dcPage.locator(".editor .sheet canvas").getAttribute("aria-label"),
+      "Dua strip Dongker",
+    );
+    assert.equal(
+      await dcPage.getByRole("button", { name: "Selesai", exact: true }).isEnabled(),
+      true,
+    );
 
     const sampleTopPixel = () =>
       dcPage.locator(".sheet canvas").evaluate((c) => {
@@ -622,53 +700,37 @@ async function check() {
       "Slot kiri dan kanan Dongker harus simetris",
     );
 
-    // Ganti frame di Edit Strip: Dongker -> Daniel Caesar -> Alkateri -> kembali ke Dongker
-    await dcPage.getByRole("radio", { name: "Daniel Caesar" }).click();
-    await dcPage.waitForFunction(
-      () =>
-        document
-          .querySelector('.frame-pill[aria-checked="true"]')
-          ?.textContent?.includes("Daniel Caesar") &&
-        !document.querySelector("button.primary")?.disabled,
+    // Frame Dongker tetap terkunci saat navigasi take ulang lalu batal
+    await dcPage
+      .getByRole("button", { name: "Pilih Pose 2", exact: true })
+      .click();
+    await dcPage
+      .getByRole("button", { name: "Take ulang Pose 2", exact: true })
+      .click();
+    await dcPage.waitForSelector(".stage canvas");
+    assert.equal(await dcPage.locator("h1").textContent(), "Take ulang Pose 2");
+    assert.equal(
+      await dcPage
+        .locator(".frames, .frame-switch, .frame-pill, [role=radio]")
+        .count(),
+      0,
     );
-    assert.equal(await dcPage.locator(".thumbs img").count(), 3);
-    assert.equal(await dcPage.locator(".sheet svg").count(), 1);
-    const dcPx = await sampleTopPixel();
-    // Daniel Caesar (Opsi C inverted dual-strip): kiri gelap di atas & kobalt elektrik di bawah; kanan sebaliknya
-    assert(dcPx.top[0] < 50 && dcPx.top[1] < 50 && dcPx.top[2] < 60);
-    assert(dcPx.bot[2] > 140 && dcPx.bot[2] > dcPx.bot[0] + 60);
-    assert(dcPx.rightTop[2] > 140 && dcPx.rightTop[2] > dcPx.rightTop[0] + 60);
-    assert(
-      dcPx.rightBot[0] < 50 && dcPx.rightBot[1] < 50 && dcPx.rightBot[2] < 60,
+    await dcPage.getByRole("button", { name: "Batal", exact: true }).click();
+    await dcPage.waitForSelector(".editor .sheet");
+    assert.equal(await dcPage.locator(".editor .slot").count(), 6);
+    assert.equal(await dcPage.locator(".editor .sheet svg").count(), 1);
+    assert.equal(
+      await dcPage
+        .locator('.frame-switch, .frame-pill, main.editor [role="radiogroup"], main.editor [role=radio]')
+        .count(),
+      0,
     );
-    const slotTops = await dcPage
-      .locator(".slot")
-      .evaluateAll((els) => els.map((e) => parseFloat(e.style.top)));
-    assert(slotTops[0] > slotTops[3] + 10);
+    assert.equal(
+      await dcPage.locator(".editor .sheet canvas").getAttribute("aria-label"),
+      "Dua strip Dongker",
+    );
+    assert.deepEqual(await sampleTopPixel(), dongkerPx);
 
-    await dcPage.getByRole("radio", { name: "Alkateri" }).click();
-    await dcPage.waitForFunction(
-      () =>
-        document
-          .querySelector('.frame-pill[aria-checked="true"]')
-          ?.textContent?.includes("Alkateri") &&
-        !document.querySelector("button.primary")?.disabled,
-    );
-    assert.equal(await dcPage.locator(".thumbs img").count(), 3);
-    assert.equal(await dcPage.locator(".sheet svg").count(), 1);
-    const alkPx = await sampleTopPixel();
-    // Alkateri: langit biru-cyan terang di atas (G tinggi > 140)
-    assert(alkPx.top[1] > 140 && alkPx.top[2] > 170);
-
-    await dcPage.getByRole("radio", { name: "Dongker" }).click();
-    await dcPage.waitForFunction(
-      () =>
-        document
-          .querySelector('.frame-pill[aria-checked="true"]')
-          ?.textContent?.includes("Dongker") &&
-        !document.querySelector("button.primary")?.disabled,
-    );
-    assert.equal(await dcPage.locator(".sheet svg").count(), 1);
     const dongkerEdited = await dcPage
       .locator(".sheet canvas")
       .evaluate((c) => c.toDataURL().split(",")[1]);
@@ -696,7 +758,7 @@ async function check() {
     console.log("ZIP fallback iOS/WebKit:", iosNames.join(", "));
     console.log("ZIP Dongker:", Object.keys(dcFiles).join(", "));
     console.log(
-      "Ulang, Take ulang Edit Strip, multi-frame (Alkateri, Daniel Caesar, Dongker & FSTVLST), lazy-load, kamera terputus, galeri, zoom, ZIP (campuran/galeri/kamera/fallback), sesi baru dan jaringan lulus",
+      "Ulang, Take ulang, editor langsung tanpa Edit strip, frame terkunci (Alkateri, Daniel Caesar, Dongker & FSTVLST), lazy-load, kamera terputus, galeri, zoom, ZIP (campuran/galeri/kamera/fallback), sesi baru dengan pemilih frame dan jaringan lulus",
     );
   } finally {
     await browser.close();
