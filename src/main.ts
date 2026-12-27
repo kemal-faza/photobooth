@@ -80,6 +80,14 @@ let album = albums[0],
 let poses: (Pose | undefined)[] = [],
   order: number[] = [];
 let cleanup = () => {};
+function applyAccent(hex: string) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const dark = 0.299 * r + 0.587 * g + 0.114 * b < 140;
+  const s = document.documentElement.style;
+  s.setProperty("--accent", hex);
+  s.setProperty("--accent-ink", dark ? "#ffffff" : "#102e31");
+  s.setProperty("--accent-on-dark", dark ? "#ff7a7f" : hex);
+}
 function page(name: string) {
   cleanup();
   cleanup = () => {};
@@ -101,7 +109,7 @@ function home() {
   const cards: HTMLButtonElement[] = [];
   function choose(a: Album) {
     album = a;
-    document.documentElement.style.setProperty("--accent", a.accent);
+    applyAccent(a.accent);
     art.src = a.preview;
     art.alt = "Preview dua strip " + a.name;
     label.textContent = a.name;
@@ -577,7 +585,7 @@ function result(mode: "result" | "editor" | "final", activePose = 0) {
         if (closed || req !== switchRequest) return;
         album = next;
         layout = nextLayout;
-        document.documentElement.style.setProperty("--accent", album.accent);
+        applyAccent(album.accent);
         host.style.setProperty("--ratio", String(album.width / album.height));
         if (screen.width !== album.width || screen.height !== album.height) {
           screen.width = album.width;

@@ -96,6 +96,7 @@ svg {
 }
 .primary {
   background: var(--accent);
+  color: var(--accent-ink, #102e31);
   border: none;
   width: 100%;
   font-size: 18px;
@@ -106,6 +107,7 @@ svg {
 }
 .mark {
   background: var(--accent);
+  color: var(--accent-ink, #102e31);
   width: 1.12em;
   height: 1.12em;
   border-radius: 32%;
@@ -137,11 +139,10 @@ svg {
   margin-top: 2px;
 }
 .frames {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   gap: 10px;
-  width: min(100%, 380px);
+  width: min(100%, 540px);
 }
 .frame-card {
   display: flex;
@@ -152,8 +153,7 @@ svg {
   border-radius: 14px;
   background: #fffefa;
   border: 1.5px solid var(--line);
-  flex: 1 1 152px;
-  max-width: 184px;
+  width: 100%;
   justify-content: flex-start;
   text-align: left;
   box-shadow: 0 1px 3px #1438360e;
@@ -171,6 +171,28 @@ svg {
   font-size: 14px;
   line-height: 1.2;
   letter-spacing: -0.02em;
+}
+@media (max-width: 520px) {
+  .frames {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    width: min(100%, 380px);
+  }
+  .frame-card {
+    flex-direction: column;
+    justify-content: center;
+    text-align: center;
+    padding: 8px 6px;
+    gap: 6px;
+    min-height: 92px;
+  }
+  .frame-card img {
+    width: 36px;
+    height: 54px;
+  }
+  .frame-card .frame-name {
+    font-size: 12.5px;
+  }
 }
 .frame-card.selected {
   border-color: var(--accent);
@@ -537,12 +559,13 @@ main:is(.result, .editor, .final) {
   text-shadow: none;
 }
 .change .digit {
-  color: var(--accent);
+  color: var(--accent-on-dark, var(--accent));
   font-size: 38px;
 }
 .actions .reset {
   flex: none;
   background: var(--accent);
+  color: var(--accent-ink, #102e31);
   border: none;
 }
 .editor .thumbs span {

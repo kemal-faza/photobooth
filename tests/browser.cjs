@@ -441,7 +441,7 @@ async function check() {
     assert.deepEqual(iosProblems, []);
     await iosPage.close();
 
-    // Skenario 5: Katalog multi-frame, lazy loading, pilih Daniel Caesar, ganti frame di Edit Strip, render & ZIP
+    // Skenario 5: Katalog multi-frame (Alkateri, Daniel Caesar, Dongker), lazy loading, ganti frame di Edit Strip, render & ZIP
     const dcPage = await browser.newPage({
       viewport: { width: 390, height: 844 },
     });
@@ -479,8 +479,28 @@ async function check() {
     await dcPage.waitForSelector(".frames");
     const alkRadio = dcPage.getByRole("radio", { name: "Alkateri" });
     const dcRadio = dcPage.getByRole("radio", { name: "Daniel Caesar" });
+    const dongkerRadio = dcPage.getByRole("radio", { name: "Dongker" });
+    assert.equal(await dcPage.locator(".frame-card").count(), 3);
     assert.equal(await alkRadio.getAttribute("aria-checked"), "true");
     assert.equal(await dcRadio.getAttribute("aria-checked"), "false");
+    assert.equal(await dongkerRadio.getAttribute("aria-checked"), "false");
+    // Pastikan 3 kartu frame pas 1 baris rapi di mobile tanpa overflow horizontal
+    const mobileCards = await dcPage.locator(".frame-card").evaluateAll((els) =>
+      els.map((e) => {
+        const r = e.getBoundingClientRect();
+        return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right };
+      }),
+    );
+    assert(
+      mobileCards.every(
+        (c) =>
+          Math.abs(c.y - mobileCards[0].y) < 2 &&
+          c.w >= 95 &&
+          c.h >= 58 &&
+          c.right <= 390,
+      ),
+      "3 kartu frame di mobile harus 1 baris proporsional tanpa overflow",
+    );
     // Lazy-load check: tidak ada mask.png maupun overlay.png yang diunduh di beranda awal
     assert.equal(
       requestedUrls.some((u) => /(?:overlay|mask).*\.png/i.test(u)),
@@ -492,6 +512,19 @@ async function check() {
     assert.equal(
       await dcPage.locator(".home .preview").getAttribute("alt"),
       "Preview dua strip Daniel Caesar",
+    );
+    await dongkerRadio.click();
+    assert.equal(await dongkerRadio.getAttribute("aria-checked"), "true");
+    assert.equal(
+      await dcPage.locator(".home .preview").getAttribute("alt"),
+      "Preview dua strip Dongker",
+    );
+    assert.equal(
+      await dcPage
+        .locator(".home button.primary")
+        .evaluate((el) => getComputedStyle(el).color),
+      "rgb(255, 255, 255)",
+      "Tombol Mulai untuk Dongker harus berkontras teks putih",
     );
     await dcPage.getByRole("button", { name: "Mulai", exact: true }).click();
     await dcPage.waitForSelector(".stage canvas");
@@ -513,6 +546,7 @@ async function check() {
       .click();
     assert.equal(await dcPage.locator(".slot").count(), 6);
     assert.equal(await dcPage.locator(".sheet svg").count(), 1);
+    assert.equal(await dcPage.locator(".frame-pill").count(), 3);
 
     const sampleTopPixel = () =>
       dcPage.locator(".sheet canvas").evaluate((c) => {
@@ -521,11 +555,57 @@ async function check() {
         const bot = Array.from(g.getImageData(300, 1785, 1, 1).data);
         const rightTop = Array.from(g.getImageData(900, 20, 1, 1).data);
         const rightBot = Array.from(g.getImageData(900, 1785, 1, 1).data);
-        return { top, bot, rightTop, rightBot, w: c.width, h: c.height };
+        const logoInk = Array.from(g.getImageData(104, 110, 1, 1).data);
+        const marginGrey = Array.from(g.getImageData(300, 240, 1, 1).data);
+        return {
+          top,
+          bot,
+          rightTop,
+          rightBot,
+          logoInk,
+          marginGrey,
+          w: c.width,
+          h: c.height,
+        };
       });
+
+    // Verifikasi Dongker: dua strip simetris, kertas abu-abu 35mm, logo hitam di atas
+    const dongkerPx = await sampleTopPixel();
+    assert.equal(dongkerPx.w, 1200);
+    assert.equal(dongkerPx.h, 1800);
+    assert(
+      Math.abs(dongkerPx.marginGrey[0] - dongkerPx.marginGrey[1]) < 20 &&
+        Math.abs(dongkerPx.marginGrey[1] - dongkerPx.marginGrey[2]) < 20 &&
+        dongkerPx.marginGrey[0] > 90 &&
+        dongkerPx.marginGrey[0] < 220,
+      "Latar Dongker harus abu-abu 35mm netral",
+    );
+    assert(
+      dongkerPx.logoInk[0] < 60 &&
+        dongkerPx.logoInk[1] < 60 &&
+        dongkerPx.logoInk[2] < 60,
+      "Logo Dongker di atas harus hitam pekat",
+    );
+    const dongkerSlotTops = await dcPage
+      .locator(".slot")
+      .evaluateAll((els) => els.map((e) => parseFloat(e.style.top)));
+    assert(
+      Math.abs(dongkerSlotTops[0] - dongkerSlotTops[3]) < 0.01,
+      "Slot kiri dan kanan Dongker harus simetris",
+    );
+
+    // Ganti frame di Edit Strip: Dongker -> Daniel Caesar -> Alkateri -> kembali ke Dongker
+    await dcPage.getByRole("radio", { name: "Daniel Caesar" }).click();
+    await dcPage.waitForFunction(
+      () =>
+        document
+          .querySelector('.frame-pill[aria-checked="true"]')
+          ?.textContent?.includes("Daniel Caesar") &&
+        !document.querySelector("button.primary")?.disabled,
+    );
+    assert.equal(await dcPage.locator(".thumbs img").count(), 3);
+    assert.equal(await dcPage.locator(".sheet svg").count(), 1);
     const dcPx = await sampleTopPixel();
-    assert.equal(dcPx.w, 1200);
-    assert.equal(dcPx.h, 1800);
     // Daniel Caesar (Opsi C inverted dual-strip): kiri gelap di atas & kobalt elektrik di bawah; kanan sebaliknya
     assert(dcPx.top[0] < 50 && dcPx.top[1] < 50 && dcPx.top[2] < 60);
     assert(dcPx.bot[2] > 140 && dcPx.bot[2] > dcPx.bot[0] + 60);
@@ -533,13 +613,11 @@ async function check() {
     assert(
       dcPx.rightBot[0] < 50 && dcPx.rightBot[1] < 50 && dcPx.rightBot[2] < 60,
     );
-    // Verifikasi posisi slot staggered: slot pertama strip kiri jauh lebih rendah daripada strip kanan
     const slotTops = await dcPage
       .locator(".slot")
       .evaluateAll((els) => els.map((e) => parseFloat(e.style.top)));
     assert(slotTops[0] > slotTops[3] + 10);
 
-    // Uji ganti frame di Edit Strip tanpa menghapus pose, lalu kembali ke Daniel Caesar
     await dcPage.getByRole("radio", { name: "Alkateri" }).click();
     await dcPage.waitForFunction(
       () =>
@@ -554,16 +632,16 @@ async function check() {
     // Alkateri: langit biru-cyan terang di atas (G tinggi > 140)
     assert(alkPx.top[1] > 140 && alkPx.top[2] > 170);
 
-    await dcPage.getByRole("radio", { name: "Daniel Caesar" }).click();
+    await dcPage.getByRole("radio", { name: "Dongker" }).click();
     await dcPage.waitForFunction(
       () =>
         document
           .querySelector('.frame-pill[aria-checked="true"]')
-          ?.textContent?.includes("Daniel Caesar") &&
+          ?.textContent?.includes("Dongker") &&
         !document.querySelector("button.primary")?.disabled,
     );
     assert.equal(await dcPage.locator(".sheet svg").count(), 1);
-    const dcEdited = await dcPage
+    const dongkerEdited = await dcPage
       .locator(".sheet canvas")
       .evaluate((c) => c.toDataURL().split(",")[1]);
 
@@ -575,7 +653,9 @@ async function check() {
     const dcFiles = unzipSync(await readFile(await (await dcDownload).path()));
     assert.deepEqual(Object.keys(dcFiles).sort(), ["strip.png"]);
     assert.equal(
-      Buffer.from(dcFiles["strip.png"]).equals(Buffer.from(dcEdited, "base64")),
+      Buffer.from(dcFiles["strip.png"]).equals(
+        Buffer.from(dongkerEdited, "base64"),
+      ),
       true,
     );
     assert.deepEqual(dcProblems, []);
@@ -586,9 +666,9 @@ async function check() {
     console.log("ZIP semua galeri:", galleryNames.join(", "));
     console.log("ZIP semua kamera:", cameraNames.join(", "));
     console.log("ZIP fallback iOS/WebKit:", iosNames.join(", "));
-    console.log("ZIP Daniel Caesar:", Object.keys(dcFiles).join(", "));
+    console.log("ZIP Dongker:", Object.keys(dcFiles).join(", "));
     console.log(
-      "Ulang, Take ulang Edit Strip, multi-frame (Alkateri & Daniel Caesar), lazy-load, kamera terputus, galeri, zoom, ZIP (campuran/galeri/kamera/fallback), sesi baru dan jaringan lulus",
+      "Ulang, Take ulang Edit Strip, multi-frame (Alkateri, Daniel Caesar & Dongker), lazy-load, kamera terputus, galeri, zoom, ZIP (campuran/galeri/kamera/fallback), sesi baru dan jaringan lulus",
     );
   } finally {
     await browser.close();
