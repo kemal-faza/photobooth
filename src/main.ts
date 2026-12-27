@@ -95,7 +95,7 @@ function home() {
   );
   const art = new Image();
   art.className = "preview";
-  art.alt = "Pratinjau dua strip";
+  art.alt = "Preview dua strip";
   const label = el("h2"),
     copy = el("p");
   const cards: HTMLButtonElement[] = [];
@@ -103,10 +103,10 @@ function home() {
     album = a;
     document.documentElement.style.setProperty("--accent", a.accent);
     art.src = a.preview;
-    art.alt = "Pratinjau dua strip " + a.name;
+    art.alt = "Preview dua strip " + a.name;
     label.textContent = a.name;
     copy.textContent =
-      "Isi " + a.slots.length + " pose dari kamera atau galeri";
+      "Ambil " + a.slots.length + " pose dari kamera atau galeri";
     cards.forEach((card, i) => {
       const active = albums[i] === a;
       card.classList.toggle("selected", active);
@@ -154,7 +154,7 @@ function home() {
         layout = await frame(album);
         reset();
       } catch {
-        tell("Bingkai gagal dimuat. Coba lagi.");
+        tell("Frame gagal dimuat. Coba lagi.");
         start.disabled = false;
         cards.forEach((c) => (c.disabled = false));
       }
@@ -270,7 +270,7 @@ function prepare(replace?: number) {
           p ? "" : icon("plus"),
           () => pick(i),
           i === retry ? "selected" : "",
-          "Pilih foto galeri untuk pose " + (i + 1),
+          "Pilih foto dari galeri untuk Pose " + (i + 1),
         );
         if (p) {
           const img = new Image();
@@ -287,7 +287,7 @@ function prepare(replace?: number) {
       ? "Tetap di area terang"
       : replace !== undefined
         ? "Ketuk Pose " + (replace + 1) + " untuk ganti dari galeri"
-        : "Ketuk kotak untuk memilih dari galeri";
+        : "Ketuk kotak untuk pilih dari galeri";
     shutter.innerHTML = stream
       ? icon("camera") + " Siap"
       : icon("flip") + " Coba kamera";
@@ -347,7 +347,7 @@ function prepare(replace?: number) {
     } catch {
       if (closed || id !== request) return;
       stop();
-      message.textContent = "Kamera tidak tersedia. Pilih dari galeri.";
+      message.textContent = "Kamera tidak bisa dibuka. Pilih foto dari galeri.";
       refresh();
     }
   }
@@ -394,7 +394,7 @@ function prepare(replace?: number) {
             tell(
               error instanceof GalleryError
                 ? error.message
-                : "Foto rusak atau format belum didukung. Coba JPG atau PNG.",
+                : "Foto rusak atau formatnya belum didukung. Coba pakai JPG atau PNG.",
             );
           }
           return;
@@ -442,7 +442,7 @@ function prepare(replace?: number) {
       const data = await clip;
       if (data) await attach(p, data);
       if (!p.video && attempt) rejected.add(attempt.mimeType);
-      if (!p.video) tell("Pose tersimpan sebagai foto saja");
+      if (!p.video) tell("Pose tersimpan tanpa klip video");
       return p;
     } finally {
       flash.off();
@@ -499,7 +499,7 @@ function prepare(replace?: number) {
       if (!closed) {
         busy = false;
         refresh();
-        tell("Jepretan gagal. Coba lagi atau pilih dari galeri.");
+        tell("Gagal ambil foto. Coba lagi atau pilih dari galeri.");
       }
     }
   }
@@ -590,7 +590,7 @@ function result(mode: "result" | "editor" | "final", activePose = 0) {
         syncSwitch();
       } catch {
         if (!closed && req === switchRequest)
-          tell("Bingkai gagal dimuat. Coba lagi.");
+          tell("Frame gagal dimuat. Coba lagi.");
       } finally {
         if (!closed && req === switchRequest) setBusy(false);
       }
@@ -612,7 +612,7 @@ function result(mode: "result" | "editor" | "final", activePose = 0) {
       el(
         "p",
         "",
-        "Geser/cubit foto. Take ulang mengganti slot kiri & kanan pose terpilih.",
+        "Geser atau cubit untuk atur foto. Take ulang mengganti pose ini di kedua strip.",
       ),
       retry,
     ];
@@ -821,7 +821,7 @@ function result(mode: "result" | "editor" | "final", activePose = 0) {
         } catch {
           if (!closed)
             tell(
-              "Video strip tidak didukung di perangkat ini. Foto dan klip tetap disimpan.",
+              "Video strip tidak bisa dibuat di perangkat ini. Foto dan klip tetap disimpan.",
             );
         }
       }

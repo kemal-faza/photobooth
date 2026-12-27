@@ -26,12 +26,12 @@ export function flashControl(
   }
   button.onclick = () => {
     if (mode === "tidak tersedia") {
-      notify("Flash tidak tersedia untuk kamera ini.");
+      notify("Flash tidak bisa dipakai di kamera ini.");
       return;
     }
     enabled = !enabled;
     render();
-    notify("Flash " + mode + (enabled ? " aktif" : " mati"));
+    notify("Flash " + mode + (enabled ? " nyala" : " mati"));
   };
   async function turnOff(source: MediaStreamTrack) {
     if (source.readyState === "ended") return;
@@ -107,7 +107,7 @@ export function flashControl(
       mode = "tidak tersedia";
       enabled = false;
       render();
-      notify("Flash tidak tersedia untuk kamera ini.");
+      notify("Flash tidak bisa dipakai di kamera ini.");
       return;
     }
     if (mode === "layar") stage.classList.add("lit");

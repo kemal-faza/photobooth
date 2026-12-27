@@ -119,7 +119,7 @@ export async function frame(a: Album) {
         "aria-label",
         (i < a.slots.length ? "Strip kiri, pose " : "Strip kanan, pose ") +
           (order[i] + 1) +
-          ", geser dengan panah, zoom dengan plus atau minus",
+          ", geser pakai panah, zoom pakai plus atau minus",
       );
       const p = poses[order[i]];
       const pointers = new Map<number, PointerEvent>();

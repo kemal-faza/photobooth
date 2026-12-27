@@ -88,7 +88,7 @@ test("depan langsung flash layar, belakang memakai LED torch atau tidak tersedia
   assert.equal(button["aria-disabled"], "true");
   button.onclick();
   assert.equal(button["aria-pressed"], "false");
-  assert.equal(notices.at(-1), "Flash tidak tersedia untuk kamera ini.");
+  assert.equal(notices.at(-1), "Flash tidak bisa dipakai di kamera ini.");
 
   // Dispose clears active screen flash.
   flash.connect({}, true);

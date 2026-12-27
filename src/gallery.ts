@@ -39,7 +39,7 @@ export function identify(bytes: Uint8Array): keyof typeof formats | undefined {
 export async function inspect(file: File) {
   if (!file.size) throw new GalleryError("File kosong. Pilih foto lain.");
   if (file.size > 64 * 1024 * 1024)
-    throw new GalleryError("File terlalu besar. Pilih foto hingga 64 MB.");
+    throw new GalleryError("File terlalu besar. Maksimal 64 MB.");
   const bytes = new Uint8Array(await file.slice(0, 4096).arrayBuffer());
   const kind = identify(bytes);
   if (kind === "heic" || kind === "heif" || kind === "avif") {
@@ -79,7 +79,7 @@ export async function decodeFallback(source: Blob) {
         () =>
           reject(
             new GalleryError(
-              "Foto terlalu lama diproses. Coba foto lebih kecil.",
+              "Foto terlalu lama dibuka. Coba pakai foto yang lebih kecil.",
             ),
           ),
         30000,

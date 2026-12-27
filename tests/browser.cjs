@@ -68,6 +68,22 @@ async function check() {
       };
     });
     await page.goto(url);
+    for (const path of [
+      "/favicon.ico",
+      "/favicon-32x32.png",
+      "/favicon-192x192.png",
+      "/apple-touch-icon.png",
+    ]) {
+      const res = await page.request.get(new URL(path, url).toString());
+      assert.equal(res.status(), 200, path + " harus HTTP 200");
+    }
+    const iconHrefs = await page
+      .locator('link[rel="icon"], link[rel="apple-touch-icon"]')
+      .evaluateAll((els) => els.map((e) => e.getAttribute("href")));
+    assert(iconHrefs.includes("/favicon.ico"));
+    assert(iconHrefs.includes("/favicon-32x32.png"));
+    assert(iconHrefs.includes("/favicon-192x192.png"));
+    assert(iconHrefs.includes("/apple-touch-icon.png"));
     const bytes = Buffer.from(
       await page.evaluate(() => {
         const c = document.createElement("canvas");
@@ -475,7 +491,7 @@ async function check() {
     assert.equal(await dcRadio.getAttribute("aria-checked"), "true");
     assert.equal(
       await dcPage.locator(".home .preview").getAttribute("alt"),
-      "Pratinjau dua strip Daniel Caesar",
+      "Preview dua strip Daniel Caesar",
     );
     await dcPage.getByRole("button", { name: "Mulai", exact: true }).click();
     await dcPage.waitForSelector(".stage canvas");
