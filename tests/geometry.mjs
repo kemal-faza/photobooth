@@ -33,6 +33,8 @@ test("urutan per sesi tetap saat berganti frame, termasuk FSTVLST", () => {
     assert.deepEqual(fstvlst.slice(0, 3), left);
     assert.deepEqual(fstvlst.slice(3).sort(), left);
     assert.notDeepEqual(fstvlst.slice(3), left);
+    // Sama seperti strip standar: pose tidak sejajar dengan baris kirinya.
+    assert.ok(fstvlst.slice(3).every((id, j) => id !== j));
     assert.deepEqual(order({}), standard);
     assert.ok(standard.slice(0, 3).every((id, j) => id !== standard[j + 3]));
     assert.deepEqual(order({ sequentialLeft: true }), fstvlst);

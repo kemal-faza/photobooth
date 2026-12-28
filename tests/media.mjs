@@ -141,6 +141,27 @@ test("tanpa perekam, stop gagal dan error asinkron memakai fallback foto", async
   assert.equal(await record({}, ["video/mp4"]).finish(), undefined);
 });
 
+test("finish perekam menghormati anggaran timeout dari pemanggil", async (t) => {
+  class Hung {
+    static isTypeSupported() {
+      return true;
+    }
+    state = "recording";
+    start() {}
+    stop() {
+      // onstop tidak pernah datang; finish harus tetap selesai dalam anggaran.
+    }
+  }
+  globalThis.MediaRecorder = Hung;
+  t.after(() => delete globalThis.MediaRecorder);
+  const begin = performance.now();
+  assert.equal(await record({}, ["video/mp4"]).finish(40), undefined);
+  assert.ok(
+    performance.now() - begin < 1000,
+    "finish(40) tidak boleh menunggu timeout default 3500",
+  );
+});
+
 test("semua klip selesai seek sebelum siap diputar", async () => {
   class Clip extends EventTarget {
     currentTime = 1;

@@ -87,6 +87,7 @@ function button(
   b.onclick = action;
   if (title) {
     b.setAttribute("aria-label", title);
+    b.title = title;
   }
   return b;
 }
@@ -153,6 +154,8 @@ function home() {
       const active = albums[i] === a;
       card.classList.toggle("selected", active);
       card.setAttribute("aria-checked", String(active));
+      // Radiogroup pattern: one tab stop for the picker, arrows move it.
+      card.tabIndex = active ? 0 : -1;
     });
   }
   root.append(title, art);
@@ -340,16 +343,15 @@ function prepare(replace?: number) {
         ? "Ketuk Pose " + (replace + 1) + " untuk ganti dari galeri"
         : "Ketuk kotak untuk pilih dari galeri";
     shutter.replaceChildren(
-      content(
-        stream ? icon("camera") : icon("flip"),
-        stream ? " Siap" : " Coba kamera",
-      ),
+      content(icon("camera"), stream ? " Siap" : " Coba kamera"),
     );
     shutter.onclick = () => (stream ? run() : openCamera());
     actions.replaceChildren(shutter);
     shutter.disabled = busy;
     flash.setBusy(busy);
-    flip.disabled = busy || !stream;
+    // Switching stays available without a stream so a failed camera can be
+    // retried from the other side. openCamera supersedes pending requests.
+    flip.disabled = busy;
     back.disabled = busy;
   }
   async function openCamera() {
@@ -398,10 +400,16 @@ function prepare(replace?: number) {
         }
       };
       refresh();
-    } catch {
+    } catch (error) {
       if (closed || id !== request) return;
       stop();
-      message.textContent = "Kamera tidak bisa dibuka. Pilih foto dari galeri.";
+      const name = String((error as { name?: unknown })?.name ?? "");
+      message.textContent =
+        name === "NotAllowedError"
+          ? "Izin kamera ditolak. Ketuk Coba kamera lagi atau pilih foto dari galeri."
+          : name === "NotReadableError"
+            ? "Kamera sedang dipakai aplikasi lain. Tutup aplikasi itu, lalu ketuk Coba kamera atau pilih foto dari galeri."
+            : "Kamera tidak bisa dibuka. Ketuk ikon ganti kamera atau pilih foto dari galeri.";
       refresh();
     }
   }
@@ -432,6 +440,9 @@ function prepare(replace?: number) {
         i,
         ...poses.flatMap((p, j) => (!p && j !== i ? [j] : [])),
       ];
+      let failure: unknown;
+      let failures = 0;
+      let entered = 0;
       for (const [k, file] of selected.slice(0, indices.length).entries()) {
         try {
           const p = await photo(file);
@@ -440,22 +451,40 @@ function prepare(replace?: number) {
             return;
           }
           set(indices[k], p);
+          entered++;
           if (indices[k] === retry) retry = undefined;
         } catch (error) {
-          busy = false;
-          if (!closed) {
-            refresh();
-            tell(
-              error instanceof GalleryError
-                ? error.message
-                : "Foto rusak atau formatnya belum didukung. Coba pakai JPG atau PNG.",
-            );
-          }
-          return;
+          if (closed) return;
+          // Keep importing the remaining files; each keeps its own slot.
+          failures++;
+          failure ??= error;
         }
       }
       busy = false;
-      if (poses.every(Boolean) && !closed) result("editor", replace ?? 0);
+      if (failure !== undefined) {
+        if (!closed) {
+          const kept = entered ? " Foto lain tetap masuk." : "";
+          tell(
+            failures > 1
+              ? failures +
+                  " foto tidak bisa dibuka. Coba pakai JPG atau PNG." +
+                  kept
+              : failure instanceof GalleryError
+                ? failure.message + kept
+                : "Foto rusak atau formatnya belum didukung. Coba pakai JPG atau PNG." +
+                  kept,
+          );
+          // A failed replacement of an already-filled pose can still leave
+          // every pose filled; in the first pass that means the editor is due.
+          // In a retake, stay here so the old pose can be replaced again.
+          if (poses.every(Boolean) && replace === undefined) {
+            result("editor", 0);
+            return;
+          }
+        }
+        refresh();
+      } else if (poses.every(Boolean) && !closed)
+        result("editor", replace ?? 0);
       else refresh();
     };
     input.click();
@@ -645,7 +674,7 @@ function result(mode: "editor" | "final", activePose = 0) {
     "primary",
   );
   const again = button(
-    icon("reset"),
+    content(icon("reset"), " Sesi baru"),
     () => {
       if (confirm("Hapus semua foto dan klip sesi ini?")) {
         clear();
@@ -655,7 +684,18 @@ function result(mode: "editor" | "final", activePose = 0) {
     "reset",
     "Sesi baru",
   );
-  panel.append(zip, again);
+  const actions = el("div", "final-actions");
+  actions.append(zip, again);
+  panel.append(
+    el(
+      "p",
+      "",
+      all.some((p) => p.gallery)
+        ? "Foto galeri hanya masuk lewat strip, bukan sebagai berkas asli di ZIP."
+        : "ZIP berisi strip, foto pose kamera, dan klip bila tersedia.",
+    ),
+    actions,
+  );
   function clearZipUrl() {
     if (!zipUrl) return;
     URL.revokeObjectURL(zipUrl);
@@ -743,6 +783,10 @@ function result(mode: "editor" | "final", activePose = 0) {
   }
   async function movie() {
     const deadline = performance.now() + 10_000;
+    // Every await inside an attempt is capped by what is left of the budget,
+    // so a hung seek, play, or recorder stop cannot overrun the deadline.
+    const budget = (ms: number) =>
+      Math.max(0, Math.min(ms, deadline - performance.now()));
     const mimeTypes = formats();
     if (!mimeTypes.length) throw Error("Perekam video tidak didukung");
     for (const [factor, fps] of [
@@ -767,7 +811,7 @@ function result(mode: "editor" | "final", activePose = 0) {
         for (const type of mimeTypes) {
           if (closed || performance.now() > deadline - 1500) break;
           try {
-            await rewind(videos, 2500);
+            await rewind(videos, budget(2500));
             if (closed) throw Error();
             layout.draw(c, all, order, true);
             const recorder = record(stream, [type], factor);
@@ -777,11 +821,11 @@ function result(mode: "editor" | "final", activePose = 0) {
             let file: Blob | undefined;
             try {
               layout.draw(c, all, order, true);
-              await playVideos(videos, 2500);
+              await playVideos(videos, budget(2500));
               let next = 1000 / fps;
               let moved = false;
               while (!ended()) {
-                await nextFrame(150);
+                await nextFrame(budget(150));
                 if (closed) throw Error();
                 const elapsed = performance.now() - begin;
                 if (!moved && videos.some((v) => v.currentTime > 0.05))
@@ -801,7 +845,7 @@ function result(mode: "editor" | "final", activePose = 0) {
               }
             } finally {
               pause();
-              file = await recorder.finish();
+              file = await recorder.finish(budget(3500));
             }
             if (!file || file.size <= 1024) continue;
             if (count >= fps * 2.4 || factor === 0.5) return file;
@@ -854,7 +898,7 @@ function result(mode: "editor" | "final", activePose = 0) {
       if (closed) return;
       play();
       zip.onclick = () => prepareZip();
-      zip.textContent = "Coba lagi";
+      zip.replaceChildren(content(icon("save"), " Coba lagi"));
       tell("ZIP gagal dibuat. Ketuk Coba lagi.");
     } finally {
       zip.disabled = false;

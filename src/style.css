@@ -413,8 +413,18 @@ main:is(.editor, .final) {
   container-type: size;
 }
 .final section {
-  flex-direction: row;
   gap: 10px;
+}
+.final-actions {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+}
+.final-actions button {
+  flex: 1;
+}
+.final-actions .reset {
+  flex: none;
 }
 .reset {
   min-height: 54px;
