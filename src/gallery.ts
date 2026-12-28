@@ -1,4 +1,4 @@
-import { GalleryError, checkSize } from "./limits.ts";
+import { GalleryError, checkSize, WORKING_COPY_MAX_SIDE } from "./limits.ts";
 const formats = {
   jpeg: "image/jpeg",
   png: "image/png",
@@ -386,7 +386,7 @@ export function workingCopy(
   orientation = 1,
 ) {
   checkSize(width, height);
-  const factor = Math.min(1, 3200 / Math.max(width, height));
+  const factor = Math.min(1, WORKING_COPY_MAX_SIDE / Math.max(width, height));
   const w = Math.max(1, Math.round(width * factor)),
     h = Math.max(1, Math.round(height * factor));
   const c = document.createElement("canvas");

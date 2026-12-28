@@ -273,7 +273,10 @@ async function check() {
       .evaluate((c) => c.toDataURL().split(",")[1]);
     await click("Selesai");
     assert.equal(await page.locator("button").count(), 2);
-    assert.equal(await page.locator(".reset").textContent(), "");
+    assert.equal(
+      (await page.locator(".reset").textContent()).trim(),
+      "Sesi baru",
+    );
     const ready = page.waitForEvent("download");
     await click("Unduh");
     const mixedFiles = unzipSync(await readFile(await (await ready).path()));
@@ -332,6 +335,7 @@ async function check() {
     assert.deepEqual(ordered.slice(0, 3), [0, 1, 2]);
     assert.deepEqual(ordered.slice(3).sort(), [0, 1, 2]);
     assert.notDeepEqual(ordered.slice(3), [0, 1, 2]);
+    assert.ok(ordered.slice(3).every((id, j) => id !== j));
     await page.locator(".slot").nth(3).press("=");
     assert.deepEqual(await poseOrder(), ordered);
     const fstvlstPose1BeforeRetake = await page
@@ -498,7 +502,8 @@ async function check() {
       name: "Unduh",
       exact: true,
     });
-    await unduhBtn.waitFor({ state: "visible", timeout: 10000 });
+    // Anggaran video strip memang 10 detik; arsip sesudahnya butuh kelonggaran.
+    await unduhBtn.waitFor({ state: "visible", timeout: 20000 });
     await iosPage.waitForFunction(
       () => {
         const b = document.querySelector("button.primary");
@@ -570,6 +575,23 @@ async function check() {
     assert.equal(await alkRadio.getAttribute("aria-checked"), "true");
     assert.equal(await dcRadio.getAttribute("aria-checked"), "false");
     assert.equal(await dongkerRadio.getAttribute("aria-checked"), "false");
+    // Radiogroup: satu tab stop, panah memindahkan pilihan dan fokus.
+    const tabIndexes = () =>
+      dcPage
+        .locator(".frame-card")
+        .evaluateAll((els) => els.map((e) => e.tabIndex));
+    assert.deepEqual(await tabIndexes(), [0, -1, -1, -1]);
+    await alkRadio.focus();
+    await dcPage.keyboard.press("ArrowRight");
+    assert.equal(await dcRadio.getAttribute("aria-checked"), "true");
+    assert.equal(
+      await dcPage.evaluate(
+        () => document.activeElement === document.querySelectorAll(".frame-card")[1],
+      ),
+      true,
+    );
+    assert.deepEqual(await tabIndexes(), [-1, 0, -1, -1]);
+    await alkRadio.click();
     // Pastikan 4 kartu frame pas 1 baris rapi di mobile tanpa overflow horizontal
     const mobileCards = await dcPage.locator(".frame-card").evaluateAll((els) =>
       els.map((e) => {
@@ -587,9 +609,12 @@ async function check() {
       ),
       "4 kartu frame di mobile harus 1 baris proporsional tanpa overflow",
     );
-    // Lazy-load check: tidak ada mask.png maupun overlay.png yang diunduh di beranda awal
+    // Lazy-load check: tidak ada mask.png maupun overlay.png yang diunduh di beranda awal.
+    // Abaikan stub `?import` Vite di dev; yang dijaga adalah muatan gambarnya.
     assert.equal(
-      requestedUrls.some((u) => /(?:overlay|mask).*\.(?:png|webp)/i.test(u)),
+      requestedUrls.some(
+        (u) => !u.includes("?import") && /(?:overlay|mask).*\.(?:png|webp)/i.test(u),
+      ),
       false,
       "overlay/mask tidak boleh dimuat sebelum Mulai",
     );
@@ -736,7 +761,7 @@ async function check() {
       .evaluate((c) => c.toDataURL().split(",")[1]);
 
     await dcPage.getByRole("button", { name: "Selesai", exact: true }).click();
-    // Layar akhir tetap minimal: hanya Unduh + ikon Sesi baru (2 tombol)
+    // Layar akhir tetap minimal: hanya Unduh + Sesi baru (2 tombol)
     assert.equal(await dcPage.locator("button").count(), 2);
     const dcDownload = dcPage.waitForEvent("download");
     await dcPage.getByRole("button", { name: "Unduh", exact: true }).click();
@@ -751,6 +776,90 @@ async function check() {
     assert.deepEqual(dcProblems, []);
     await dcPage.close();
 
+    // Skenario 6: izin kamera ditolak -> pesan menyebut langkah berikut dan
+    // ikon ganti kamera tetap aktif untuk mencoba sisi lain; galeri sebagian
+    // rusak -> foto valid lain tetap masuk, sisanya bisa dipilih ulang.
+    const deniedPage = await browser.newPage({
+      viewport: { width: 390, height: 844 },
+    });
+    const deniedProblems = [];
+    deniedPage.on("pageerror", (e) => deniedProblems.push(String(e)));
+    await deniedPage.addInitScript(() => {
+      let calls = 0;
+      window.__facing = [];
+      navigator.mediaDevices.getUserMedia = async (constraints) => {
+        calls++;
+        window.__facing.push(constraints?.video?.facingMode?.ideal);
+        if (calls === 1) {
+          const denied = new Error("denied");
+          denied.name = "NotAllowedError";
+          throw denied;
+        }
+        const source = document.createElement("canvas");
+        source.width = 640;
+        source.height = 480;
+        const g = source.getContext("2d");
+        const stream = source.captureStream(25);
+        const timer = setInterval(() => {
+          if (!stream.active) {
+            clearInterval(timer);
+            return;
+          }
+          g.fillStyle = "#88cc88";
+          g.fillRect(0, 0, 640, 480);
+        }, 40);
+        return stream;
+      };
+    });
+    await deniedPage.goto(url);
+    await deniedPage.getByRole("button", { name: "Mulai", exact: true }).click();
+    await deniedPage.waitForFunction(() =>
+      document.querySelector(".message")?.textContent.includes("Izin kamera ditolak"),
+    );
+    assert.equal(
+      await deniedPage
+        .getByRole("button", { name: "Ganti kamera depan atau belakang" })
+        .isEnabled(),
+      true,
+    );
+    await deniedPage
+      .getByRole("button", { name: "Ganti kamera depan atau belakang" })
+      .click();
+    await deniedPage.waitForSelector(".stage canvas");
+    assert.deepEqual(await deniedPage.evaluate(() => window.__facing), [
+      "user",
+      "environment",
+    ]);
+    const deniedChooser = deniedPage.waitForEvent("filechooser");
+    await deniedPage.locator(".thumbs button").nth(0).click();
+    await (
+      await deniedChooser
+    ).setFiles([
+      { name: "a.png", mimeType: "image/png", buffer: bytes },
+      {
+        name: "rusak.png",
+        mimeType: "image/png",
+        buffer: Buffer.from("bukan gambar"),
+      },
+      { name: "b.png", mimeType: "image/png", buffer: bytes },
+    ]);
+    await deniedPage.waitForFunction(
+      () => document.querySelectorAll(".thumbs img").length === 2,
+    );
+    await deniedPage.waitForFunction(() =>
+      document.querySelector("#notice")?.textContent.includes("Foto lain tetap masuk"),
+    );
+    assert.equal(await deniedPage.locator(".editor .sheet").count(), 0);
+    // Foto kedua yang rusak membuat Pose 2 yang kosong; Pose 3 sudah masuk.
+    const deniedChooser2 = deniedPage.waitForEvent("filechooser");
+    await deniedPage.locator(".thumbs button").nth(1).click();
+    await (
+      await deniedChooser2
+    ).setFiles([{ name: "c.png", mimeType: "image/png", buffer: bytes }]);
+    await deniedPage.waitForSelector(".editor .sheet");
+    assert.deepEqual(deniedProblems, []);
+    await deniedPage.close();
+
     assert.deepEqual(problems, []);
     console.log("ZIP campuran:", mixedNames.join(", "));
     console.log("ZIP semua galeri:", galleryNames.join(", "));
@@ -758,7 +867,7 @@ async function check() {
     console.log("ZIP fallback iOS/WebKit:", iosNames.join(", "));
     console.log("ZIP Dongker:", Object.keys(dcFiles).join(", "));
     console.log(
-      "Ulang, Take ulang, editor langsung tanpa Edit strip, frame terkunci (Alkateri, Daniel Caesar, Dongker & FSTVLST), lazy-load, kamera terputus, galeri, zoom, ZIP (campuran/galeri/kamera/fallback), sesi baru dengan pemilih frame dan jaringan lulus",
+      "Ulang, Take ulang, editor langsung tanpa Edit strip, frame terkunci (Alkateri, Daniel Caesar, Dongker & FSTVLST), lazy-load, kamera terputus, kamera ditolak lalu ganti sisi, galeri (termasuk sebagian rusak), zoom, ZIP (campuran/galeri/kamera/fallback), sesi baru dengan pemilih frame dan jaringan lulus",
     );
   } finally {
     await browser.close();

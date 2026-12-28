@@ -1,5 +1,5 @@
 import { Zip, ZipPassThrough } from "fflate";
-import { checkSize } from "./limits.ts";
+import { checkSize, WORKING_COPY_MAX_SIDE } from "./limits.ts";
 import { inspect, imageSize, decodeFallback, workingCopy } from "./gallery.ts";
 export type Pose = {
   image: HTMLImageElement;
@@ -76,7 +76,7 @@ export async function encodeFallback(
 // Ask the decoder to downscale oriented gallery photos instead of allocating a full bitmap.
 export async function shrink(source: Blob, width: number, height: number) {
   if (typeof createImageBitmap !== "function") return;
-  const factor = 3200 / Math.max(width, height);
+  const factor = WORKING_COPY_MAX_SIDE / Math.max(width, height);
   const options: ImageBitmapOptions = {
     resizeQuality: "high",
     imageOrientation: "from-image",
@@ -93,7 +93,8 @@ export async function shrink(source: Blob, width: number, height: number) {
   }
   try {
     const longest = Math.max(bitmap.width, bitmap.height);
-    const fit = longest > 3200 ? 3200 / longest : 1;
+    const fit =
+      longest > WORKING_COPY_MAX_SIDE ? WORKING_COPY_MAX_SIDE / longest : 1;
     const w = Math.max(1, Math.round(bitmap.width * fit));
     const h = Math.max(1, Math.round(bitmap.height * fit));
     const copy = canvas(w, h);
@@ -119,7 +120,7 @@ export async function photo(
     let copy: HTMLCanvasElement | undefined;
     if (measured) {
       checkSize(measured.width, measured.height);
-      if (Math.max(measured.width, measured.height) > 3200)
+      if (Math.max(measured.width, measured.height) > WORKING_COPY_MAX_SIDE)
         copy = await shrink(original, measured.width, measured.height);
     }
     if (!copy) {
@@ -131,7 +132,8 @@ export async function photo(
       if (!copy && gallery) {
         const { naturalWidth: w, naturalHeight: h } = image;
         checkSize(w, h);
-        if (Math.max(w, h) > 3200) copy = workingCopy(image, w, h);
+        if (Math.max(w, h) > WORKING_COPY_MAX_SIDE)
+          copy = workingCopy(image, w, h);
       }
     }
     if (copy) {
@@ -204,15 +206,16 @@ export function record(stream: MediaStream, types = formats(), factor = 1) {
       } catch {
         rec.start();
       }
-      const finish = async () => {
+      const finish = async (timeoutMs = 3500) => {
         if (failed) return undefined;
-        if (rec.state === "inactive") return withTimeout(result, 500);
+        if (rec.state === "inactive")
+          return withTimeout(result, Math.min(500, timeoutMs));
         try {
           rec.stop();
         } catch {
           return undefined;
         }
-        return withTimeout(result, 3500);
+        return withTimeout(result, timeoutMs);
       };
       return { finish, mimeType, mirrored: true };
     } catch {

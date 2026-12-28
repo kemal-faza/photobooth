@@ -1,3 +1,5 @@
+// One owner for every working-copy resize in gallery.ts and media.ts.
+export const WORKING_COPY_MAX_SIDE = 3200;
 export class GalleryError extends Error {}
 export function checkSize(width: number, height: number) {
   if (

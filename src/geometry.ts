@@ -39,6 +39,7 @@ export function shuffle(n: number, previous: number[] = []) {
   return [...ids, ...ids.slice(shift), ...ids.slice(0, shift)];
 }
 // Keep both orderings for the session; the album chosen at the start selects one.
+// Both keep the right strip from aligning a pose with its left-strip row.
 export function sessionOrder(n: number) {
   const standard = shuffle(n);
   let sequential: number[] | undefined;
@@ -49,7 +50,7 @@ export function sessionOrder(n: number) {
       let right: number[];
       do {
         right = permutation(n);
-      } while (right.every((id, i) => id === i));
+      } while (right.some((id, i) => id === i));
       sequential = [...left, ...right];
     }
     return sequential;
